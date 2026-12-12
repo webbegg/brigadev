@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **The `brigadev` command isolates Pi's resources.** In every home except `--link`, Pi starts with `--no-extensions --no-skills --no-prompt-templates` and loads only brigadev, the `codemode` and `mcp` built-ins, and what the new `resources` key in `~/.brigadev/.launcher/config.json` allows (`extensions`, `skills`, `prompts`, `builtins`). Before, the isolated home still picked up `~/.agents/skills`, the project's `.pi/` extensions, skills, and prompts, and project `.agents/skills`. Subagents of an isolated session run isolated too, with the allowed extensions and without `builtin:mcp`. `--link` behaves as before.
+
 ## [0.33.3] - 2026-12-12
 
 ### Changed

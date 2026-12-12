@@ -2,6 +2,7 @@
 import type * as nodeFs from "node:fs";
 
 export declare const LAUNCHER_PACKAGE_ENV: "BRIGADEV_LAUNCHER_PACKAGE";
+export declare const LAUNCHER_EXTENSIONS_ENV: "BRIGADEV_LAUNCHER_EXTENSIONS";
 export declare const PI_SUBCOMMANDS: readonly string[];
 
 export interface LauncherDeps {

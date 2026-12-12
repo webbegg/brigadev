@@ -29,6 +29,11 @@ export const CHILD_ENV = {
 	 * children then load the manifest's extensions from PACKAGE_ROOT (lib/child-launch.ts), never from the value.
 	 */
 	LAUNCHER_PACKAGE: "BRIGADEV_LAUNCHER_PACKAGE",
+	/**
+	 * Set by the launcher (lib/launcher.mjs LAUNCHER_EXTENSIONS_ENV) when it isolated the session's resources: a JSON array of
+	 * the extension sources it allowed. Children then run with `--no-extensions --no-prompt-templates` and load those, minus MCP.
+	 */
+	LAUNCHER_EXTENSIONS: "BRIGADEV_LAUNCHER_EXTENSIONS",
 } as const;
 
 let manifestExtensions: string[] | undefined;
