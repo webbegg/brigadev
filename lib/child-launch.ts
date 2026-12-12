@@ -63,7 +63,7 @@ export function childLaunch(input: ChildLaunchInput): ChildLaunch {
 	const first = [GUARD_EXTENSION_PATH, EVIDENCE_EXTENSION_PATH];
 	const extensions = input.parentEnv[CHILD_ENV.LAUNCHER_PACKAGE] ? [...first, ...manifestExtensionPaths().filter((p) => !first.includes(p))] : first;
 	const allowed = launcherExtensions(input.parentEnv);
-	if (allowed) extensions.push(...allowed.filter((p) => p !== "builtin:mcp" && !extensions.includes(p)));
+	if (allowed) for (const p of allowed) if (p !== "builtin:mcp" && !extensions.includes(p)) extensions.push(p);
 	const args = ["--mode", "json", "--no-session", "--no-skills", ...(allowed ? ["--no-extensions", "--no-prompt-templates"] : []), ...extensions.flatMap((p) => ["-e", p])];
 	if (structured) args.push("-e", STRUCTURED_OUTPUT_EXTENSION_PATH);
 	if (route.model) args.push("--model", route.model);

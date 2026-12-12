@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **The `brigadev` command isolates Pi's resources.** In every home except `--link`, Pi starts with `--no-extensions --no-skills --no-prompt-templates` and loads only brigadev, the `codemode` and `mcp` built-ins, and what the new `resources` key in `~/.brigadev/.launcher/config.json` allows (`extensions`, `skills`, `prompts`, `builtins`). Before, the isolated home still picked up `~/.agents/skills`, the project's `.pi/` extensions, skills, and prompts, and project `.agents/skills`. Subagents of an isolated session run isolated too, with the allowed extensions and without `builtin:mcp`. `--link` behaves as before.
+- **The `brigadev` command isolates Pi's resources.** In every home except `--link`, Pi starts with `--no-extensions --no-skills --no-prompt-templates` and loads only brigadev, the `codemode` and `mcp` built-ins, and what the new `resources` key in `~/.brigadev/.launcher/config.json` allows (`extensions`, `skills`, `prompts`, `builtins`). Before, the isolated home still picked up `~/.agents/skills`, the project's `.pi/` extensions, skills, and prompts, and project `.agents/skills`. Subagents of an isolated session run isolated too, with the allowed extensions and without `builtin:mcp`. `--link`, and `--home` with your pi home's folder, behave as before. In an isolated home, a project `.pi/settings.json` that declares brigadev no longer stops the launcher from loading it, so a project cannot turn isolation off. Packages installed with `brigadev install` into an isolated home no longer load; list them in `resources.extensions`.
 
 ## [0.33.3] - 2026-12-12
 

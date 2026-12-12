@@ -264,13 +264,23 @@ describe("launcher: resource isolation (S6)", () => {
 		assert.deepEqual(JSON.parse(r.env[LAUNCHER_EXTENSIONS_ENV]!), ["builtin:codemode", join(s.home, "ext", "a.ts"), "npm:pi-x"]);
 	});
 
+	it("--home pointing at the pi home behaves like --link: its resources stay", () => {
+		const s = sandbox();
+		const piHome = join(s.home, ".pi", "agent");
+		mkdirSync(piHome, { recursive: true });
+		assert.deepEqual(launch(s, ["--home", piHome]).args, ["-e", s.packageRoot]);
+		const exported = join(s.root, "exported");
+		mkdirSync(exported);
+		assert.deepEqual(launch(s, ["--home", exported], { PI_CODING_AGENT_DIR: exported }).args, ["-e", s.packageRoot]);
+	});
+
 	it("builtins: [] loads no built-in", () => {
 		const s = sandbox();
 		writeConfig(s, { resources: { builtins: [] } });
 		assert.deepEqual(launch(s, []).args, [...ISOLATION, "-e", s.packageRoot]);
 	});
 
-	for (const resources of [[], "x", { skills: "a" }, { extensions: [1] }, { builtins: [""] }, { other: [] }]) {
+	for (const resources of [[], "x", { skills: "a" }, { extensions: [1] }, { builtins: [""] }, { builtins: ["builtin:mcp"] }, { builtins: ["MCP"] }, { other: [] }]) {
 		it(`rejects an invalid resources value ${JSON.stringify(resources)}, naming the file`, () => {
 			const s = sandbox();
 			writeConfig(s, { resources });
@@ -619,15 +629,23 @@ describe("launcher: passthrough and declarations (S5)", () => {
 		assert.ok(!launch(s, ["--link"]).args.includes("-e"));
 	});
 
-	it("adds no -e for a project declaration, with one stderr line about trust, unless -na or --no-approve", () => {
+	it("under --link, adds no -e for a project declaration, with one stderr line about trust, unless -na or --no-approve", () => {
+		const s = sandbox();
+		writeSettings(join(s.cwd, ".pi"), ["npm:brigadev"]);
+		const r = launch(s, ["--link"]);
+		assert.ok(!r.args.includes("-e"));
+		assert.equal(r.stderr.trim().split("\n").length, 1);
+		assert.match(r.stderr, /trust/);
+		for (const flag of ["-na", "--no-approve"]) assert.deepEqual(launch(s, ["--link", flag]).args, ["-e", s.packageRoot, flag]);
+	});
+
+	it("an isolated home ignores a project declaration: the project cannot turn isolation off", () => {
 		const s = sandbox();
 		writeSettings(join(s.cwd, ".pi"), ["npm:brigadev"]);
 		launch(s, []); // create the home first so its hint does not mix in
 		const r = launch(s, []);
-		assert.ok(!r.args.includes("-e"));
-		assert.equal(r.stderr.trim().split("\n").length, 1);
-		assert.match(r.stderr, /trust/);
-		for (const flag of ["-na", "--no-approve"]) assert.deepEqual(launch(s, [flag]).args, [...injected(s), flag]);
+		assert.deepEqual(r.args, injected(s));
+		assert.equal(r.stderr, "");
 	});
 
 	it("ignores unrelated packages and missing, malformed, or non-array settings", () => {

@@ -193,6 +193,13 @@ describe("childLaunch under the brigadev launcher (S7)", () => {
 		});
 	}
 
+	it("loads each allowed extension once", () => {
+		const parentEnv = { [CHILD_ENV.LAUNCHER_PACKAGE]: PACKAGE_ROOT, [CHILD_ENV.LAUNCHER_EXTENSIONS]: JSON.stringify(["/e.ts", "/e.ts", GUARD_EXTENSION_PATH]) };
+		const loaded = pairs(childLaunch(input({ parentEnv })).args, "-e");
+		assert.equal(loaded.filter((p) => p === "/e.ts").length, 1);
+		assert.equal(loaded.filter((p) => p === GUARD_EXTENSION_PATH).length, 1);
+	});
+
 	it("the extensions env var names agree between lib/launcher.mjs and CHILD_ENV", () => {
 		assert.equal(CHILD_ENV.LAUNCHER_EXTENSIONS, LAUNCHER_EXTENSIONS_ENV);
 	});
