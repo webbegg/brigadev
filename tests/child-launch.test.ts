@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { childLaunch, type ChildLaunchInput } from "../lib/child-launch.ts";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { LAUNCHER_PACKAGE_ENV } from "../lib/launcher.mjs";
+import { LAUNCHER_EXTENSIONS_ENV, LAUNCHER_PACKAGE_ENV } from "../lib/launcher.mjs";
 import { CHILD_ENV, EVIDENCE_EXTENSION_PATH, GUARD_EXTENSION_PATH, PACKAGE_ROOT, STRUCTURED_OUTPUT_EXTENSION_PATH } from "../lib/runtime.ts";
 import { STRUCTURED_OUTPUT_TOOL } from "../lib/structured-output.ts";
 
@@ -171,6 +171,37 @@ describe("childLaunch under the brigadev launcher (S7)", () => {
 		const loaded = pairs(args, "-e");
 		assert.equal(loaded.at(-1), STRUCTURED_OUTPUT_EXTENSION_PATH);
 		assert.equal(loaded.length, manifest.length + 1);
+	});
+
+	it("an isolated launcher session: no discovered extensions or prompts, its allowed extensions, never MCP", () => {
+		const parentEnv = { [CHILD_ENV.LAUNCHER_PACKAGE]: PACKAGE_ROOT, [CHILD_ENV.LAUNCHER_EXTENSIONS]: JSON.stringify(["builtin:codemode", "builtin:mcp", "/x/a.ts"]) };
+		const { args, env } = childLaunch(input({ parentEnv }));
+		assert.ok(args.includes("--no-extensions") && args.includes("--no-prompt-templates") && args.includes("--no-skills"));
+		const loaded = pairs(args, "-e");
+		assert.deepEqual(loaded.slice(-2), ["builtin:codemode", "/x/a.ts"]);
+		assert.ok(!loaded.includes("builtin:mcp"));
+		assert.deepEqual([...loaded.slice(0, -2)].sort(), [...manifest].sort());
+		assert.equal(env[CHILD_ENV.LAUNCHER_EXTENSIONS], parentEnv[CHILD_ENV.LAUNCHER_EXTENSIONS], "passed on");
+	});
+
+	for (const bad of ["", "nope", "{}", "[1]"]) {
+		it(`an unreadable extensions var (${JSON.stringify(bad)}) still isolates, with no extra extensions`, () => {
+			const parentEnv = { [CHILD_ENV.LAUNCHER_PACKAGE]: PACKAGE_ROOT, [CHILD_ENV.LAUNCHER_EXTENSIONS]: bad };
+			const { args } = childLaunch(input({ parentEnv }));
+			assert.equal(args.includes("--no-extensions"), bad !== "");
+			assert.deepEqual([...pairs(args, "-e")].sort(), [...manifest].sort());
+		});
+	}
+
+	it("loads each allowed extension once", () => {
+		const parentEnv = { [CHILD_ENV.LAUNCHER_PACKAGE]: PACKAGE_ROOT, [CHILD_ENV.LAUNCHER_EXTENSIONS]: JSON.stringify(["/e.ts", "/e.ts", GUARD_EXTENSION_PATH]) };
+		const loaded = pairs(childLaunch(input({ parentEnv })).args, "-e");
+		assert.equal(loaded.filter((p) => p === "/e.ts").length, 1);
+		assert.equal(loaded.filter((p) => p === GUARD_EXTENSION_PATH).length, 1);
+	});
+
+	it("the extensions env var names agree between lib/launcher.mjs and CHILD_ENV", () => {
+		assert.equal(CHILD_ENV.LAUNCHER_EXTENSIONS, LAUNCHER_EXTENSIONS_ENV);
 	});
 
 	it("without the var (or with an empty one) argv is unchanged", () => {

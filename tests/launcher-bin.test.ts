@@ -68,7 +68,8 @@ describe("bin/brigadev.mjs (S6)", () => {
 		const result = await done;
 		assert.equal(result.code, 7);
 		const recorded = JSON.parse(readFileSync(s.record, "utf8"));
-		assert.deepEqual(recorded.argv, ["-e", REPO, "-p", "hi"]);
+		const isolation = ["--no-extensions", "--no-skills", "--no-prompt-templates"];
+		assert.deepEqual(recorded.argv, [...isolation, "-e", REPO, "-e", "builtin:codemode", "-e", "builtin:mcp", "-p", "hi"]);
 		assert.equal(recorded.env.PI_CODING_AGENT_DIR, join(s.root, "brigadev", ".launcher", "agent"));
 		assert.equal(recorded.env.BRIGADEV_LAUNCHER_PACKAGE, REPO);
 	});

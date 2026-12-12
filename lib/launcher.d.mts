@@ -2,6 +2,7 @@
 import type * as nodeFs from "node:fs";
 
 export declare const LAUNCHER_PACKAGE_ENV: "BRIGADEV_LAUNCHER_PACKAGE";
+export declare const LAUNCHER_EXTENSIONS_ENV: "BRIGADEV_LAUNCHER_EXTENSIONS";
 export declare const PI_SUBCOMMANDS: readonly string[];
 
 export interface LauncherDeps {
@@ -44,5 +45,5 @@ export declare function brigadevHome(env: NodeJS.ProcessEnv, homedir: string): s
 export declare function parseArgs(argv: readonly string[]): ParsedArgs;
 export declare function resolveHome(flags: Partial<LauncherFlags>, config: { home?: string }, deps: LauncherDeps, paths: { root: string; config: string; isolated: string }): Home;
 export declare function resolvePi(deps: LauncherDeps): { command: string; args: string[] };
-export declare function findDeclaration(homeDir: string, parsed: ParsedArgs, deps: LauncherDeps): "home" | "project" | undefined;
+export declare function findDeclaration(homeDir: string, parsed: ParsedArgs, deps: LauncherDeps, options?: { project?: boolean }): "home" | "project" | undefined;
 export declare function run(argv: readonly string[], deps: LauncherDeps): LauncherResult;

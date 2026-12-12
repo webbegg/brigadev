@@ -8,6 +8,8 @@
 // list out of the child's system prompt (the task already names the skills it needs,
 // by path); project context files (AGENTS.md) still load. Under the `brigadev` launcher, which loads this package with
 // `-e` instead of settings, the child gets every manifest extension the same way, so it matches a plain `pi` child.
+// When the launcher isolated the session's resources (CHILD_ENV.LAUNCHER_EXTENSIONS set), the child is isolated too:
+// `--no-extensions --no-prompt-templates`, then only the extensions the launcher allowed, never `builtin:mcp`.
 
 import { CHILD_ENV, EVIDENCE_EXTENSION_PATH, GUARD_EXTENSION_PATH, manifestExtensionPaths, STRUCTURED_OUTPUT_EXTENSION_PATH } from "./runtime.ts";
 import { STRUCTURED_OUTPUT_TOOL } from "./structured-output.ts";
@@ -40,6 +42,18 @@ export interface ChildLaunch {
  */
 export const isMcpCredentialVar = (name: string): boolean => /(?:^|_)MCP(?:_|$)/i.test(name);
 
+/** The launcher's allowed extensions when it isolated the session; `[]` for an unreadable value (still isolated), undefined when unset. */
+function launcherExtensions(env: NodeJS.ProcessEnv): string[] | undefined {
+	const raw = env[CHILD_ENV.LAUNCHER_EXTENSIONS];
+	if (!raw) return undefined;
+	try {
+		const value: unknown = JSON.parse(raw);
+		return Array.isArray(value) && value.every((p) => typeof p === "string" && p !== "") ? value : [];
+	} catch {
+		return [];
+	}
+}
+
 export function childLaunch(input: ChildLaunchInput): ChildLaunch {
 	const { agent, route } = input;
 	const structured = Boolean(input.structured && agent.outputSchema);
@@ -48,7 +62,9 @@ export function childLaunch(input: ChildLaunchInput): ChildLaunch {
 	// which would bring its skills past --no-skills).
 	const first = [GUARD_EXTENSION_PATH, EVIDENCE_EXTENSION_PATH];
 	const extensions = input.parentEnv[CHILD_ENV.LAUNCHER_PACKAGE] ? [...first, ...manifestExtensionPaths().filter((p) => !first.includes(p))] : first;
-	const args = ["--mode", "json", "--no-session", "--no-skills", ...extensions.flatMap((p) => ["-e", p])];
+	const allowed = launcherExtensions(input.parentEnv);
+	if (allowed) for (const p of allowed) if (p !== "builtin:mcp" && !extensions.includes(p)) extensions.push(p);
+	const args = ["--mode", "json", "--no-session", "--no-skills", ...(allowed ? ["--no-extensions", "--no-prompt-templates"] : []), ...extensions.flatMap((p) => ["-e", p])];
 	if (structured) args.push("-e", STRUCTURED_OUTPUT_EXTENSION_PATH);
 	if (route.model) args.push("--model", route.model);
 	if (route.thinking) args.push("--thinking", route.thinking);

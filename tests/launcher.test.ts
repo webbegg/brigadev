@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { LAUNCHER_PACKAGE_ENV, PI_SUBCOMMANDS, run, type LauncherDeps, type LauncherResult } from "../lib/launcher.mjs";
+import { LAUNCHER_EXTENSIONS_ENV, LAUNCHER_PACKAGE_ENV, PI_SUBCOMMANDS, run, type LauncherDeps, type LauncherResult } from "../lib/launcher.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -218,12 +218,94 @@ describe("launcher: default settings for a new home (seed S1, S2)", () => {
 	});
 });
 
+const ISOLATION = ["--no-extensions", "--no-skills", "--no-prompt-templates"];
+const DEFAULT_BUILTINS = ["-e", "builtin:codemode", "-e", "builtin:mcp"];
+const injected = (s: Sandbox) => [...ISOLATION, "-e", s.packageRoot, ...DEFAULT_BUILTINS];
+const writeConfig = (s: Sandbox, config: unknown) => {
+	mkdirSync(dirname(configPath(s)), { recursive: true });
+	writeFileSync(configPath(s), JSON.stringify(config));
+};
+
+describe("launcher: resource isolation (S6)", () => {
+	it("an isolated home loads only brigadev and the codemode and mcp built-ins, and tells children", () => {
+		const s = sandbox();
+		const r = launch(s, ["-p", "hello"]);
+		assert.deepEqual(r.args, [...ISOLATION, "-e", s.packageRoot, ...DEFAULT_BUILTINS, "-p", "hello"]);
+		assert.deepEqual(JSON.parse(r.env[LAUNCHER_EXTENSIONS_ENV]!), ["builtin:codemode", "builtin:mcp"]);
+	});
+
+	it("a --home folder is isolated too", () => {
+		const s = sandbox();
+		const r = launch(s, ["--home", join(s.root, "h")]);
+		assert.deepEqual(r.args.slice(0, 3), ISOLATION);
+	});
+
+	it("--link keeps the pi home's own resources: no isolation flags, no extensions env", () => {
+		const s = sandbox();
+		const r = launch(s, ["--link"], { [LAUNCHER_EXTENSIONS_ENV]: "[]" });
+		assert.deepEqual(r.args, ["-e", s.packageRoot]);
+		assert.equal(r.env[LAUNCHER_EXTENSIONS_ENV], undefined);
+	});
+
+	it("loads the resources allowed in config.json, local paths resolved from ~ or the launcher folder", () => {
+		const s = sandbox();
+		const root = dirname(configPath(s));
+		writeConfig(s, { resources: { extensions: ["~/ext/a.ts", "npm:pi-x"], skills: ["skills/s"], prompts: ["/abs/prompts"], builtins: ["codemode"] } });
+		const r = launch(s, []);
+		assert.deepEqual(r.args, [
+			...ISOLATION,
+			"-e", s.packageRoot,
+			"-e", "builtin:codemode",
+			"-e", join(s.home, "ext", "a.ts"),
+			"-e", "npm:pi-x",
+			"--skill", join(root, "skills", "s"),
+			"--prompt-template", "/abs/prompts",
+		]);
+		assert.deepEqual(JSON.parse(r.env[LAUNCHER_EXTENSIONS_ENV]!), ["builtin:codemode", join(s.home, "ext", "a.ts"), "npm:pi-x"]);
+	});
+
+	it("--home pointing at the pi home behaves like --link: its resources stay", () => {
+		const s = sandbox();
+		const piHome = join(s.home, ".pi", "agent");
+		mkdirSync(piHome, { recursive: true });
+		assert.deepEqual(launch(s, ["--home", piHome]).args, ["-e", s.packageRoot]);
+		const exported = join(s.root, "exported");
+		mkdirSync(exported);
+		assert.deepEqual(launch(s, ["--home", exported], { PI_CODING_AGENT_DIR: exported }).args, ["-e", s.packageRoot]);
+	});
+
+	it("builtins: [] loads no built-in", () => {
+		const s = sandbox();
+		writeConfig(s, { resources: { builtins: [] } });
+		assert.deepEqual(launch(s, []).args, [...ISOLATION, "-e", s.packageRoot]);
+	});
+
+	for (const resources of [[], "x", { skills: "a" }, { extensions: [1] }, { builtins: [""] }, { builtins: ["builtin:mcp"] }, { builtins: ["MCP"] }, { other: [] }]) {
+		it(`rejects an invalid resources value ${JSON.stringify(resources)}, naming the file`, () => {
+			const s = sandbox();
+			writeConfig(s, { resources });
+			const r = exit(s, []);
+			assert.equal(r.code, 1);
+			assert.match(r.stderr, /config\.json.*resources/);
+		});
+	}
+
+	it("a home that declares brigadev is not isolated: -ne would drop that copy", () => {
+		const s = sandbox();
+		const dir = join(s.root, "declared");
+		writeSettings(dir, ["npm:brigadev"]);
+		const r = launch(s, ["--home", dir]);
+		assert.deepEqual(r.args, []);
+		assert.equal(r.env[LAUNCHER_EXTENSIONS_ENV], undefined);
+	});
+});
+
 describe("launcher: injection (S1)", () => {
 	it("starts Pi with -e <packageRoot> and the args, and flags the injection in the env", () => {
 		const s = sandbox();
 		const r = launch(s, ["-p", "hello"]);
 		assert.equal(r.command, s.pi);
-		assert.deepEqual(r.args, ["-e", s.packageRoot, "-p", "hello"]);
+		assert.deepEqual(r.args, [...ISOLATION, "-e", s.packageRoot, ...DEFAULT_BUILTINS, "-p", "hello"]);
 		assert.equal(r.env[LAUNCHER_PACKAGE_ENV], s.packageRoot);
 		assert.equal(r.env.PI_CODING_AGENT_DIR, isolatedDir(s));
 	});
@@ -356,11 +438,12 @@ describe("launcher: home selection (S2)", () => {
 
 	it("launcher flags are leading only; -- is forwarded after -e", () => {
 		const s = sandbox();
-		assert.deepEqual(launch(s, ["fix", "--link"]).args, ["-e", s.packageRoot, "fix", "--link"]);
+		const inj = injected(s);
+		assert.deepEqual(launch(s, ["fix", "--link"]).args, [...inj, "fix", "--link"]);
 		assert.equal(launch(s, ["fix", "--link"]).env.PI_CODING_AGENT_DIR, isolatedDir(s));
-		assert.deepEqual(launch(s, ["--", "--agent-dir", "x"]).args, ["-e", s.packageRoot, "--", "--agent-dir", "x"]);
-		assert.deepEqual(launch(s, ["--", "home"]).args, ["-e", s.packageRoot, "--", "home"]);
-		assert.deepEqual(launch(s, ["--", "install"]).args, ["-e", s.packageRoot, "--", "install"]);
+		assert.deepEqual(launch(s, ["--", "--agent-dir", "x"]).args, [...inj, "--", "--agent-dir", "x"]);
+		assert.deepEqual(launch(s, ["--", "home"]).args, [...inj, "--", "home"]);
+		assert.deepEqual(launch(s, ["--", "install"]).args, [...inj, "--", "install"]);
 	});
 
 	it("--agent-dir before -- is a usage error that names --home and the resume form", () => {
@@ -411,7 +494,7 @@ describe("launcher: Pi resolution (S3)", () => {
 		assert.deepEqual(viaSibling.args.slice(0, 1), [join(sibling, "dist", "bundle", "cli.js")]);
 		adjacent(nested);
 		const viaNested = launch(s, [], { PATH: "" });
-		assert.deepEqual(viaNested.args, [join(nested, "dist", "bundle", "cli.js"), "-e", s.packageRoot]);
+		assert.deepEqual(viaNested.args, [join(nested, "dist", "bundle", "cli.js"), ...injected(s)]);
 	});
 
 	it("rejects an adjacent package with the wrong name or bin", () => {
@@ -546,15 +629,23 @@ describe("launcher: passthrough and declarations (S5)", () => {
 		assert.ok(!launch(s, ["--link"]).args.includes("-e"));
 	});
 
-	it("adds no -e for a project declaration, with one stderr line about trust, unless -na or --no-approve", () => {
+	it("under --link, adds no -e for a project declaration, with one stderr line about trust, unless -na or --no-approve", () => {
+		const s = sandbox();
+		writeSettings(join(s.cwd, ".pi"), ["npm:brigadev"]);
+		const r = launch(s, ["--link"]);
+		assert.ok(!r.args.includes("-e"));
+		assert.equal(r.stderr.trim().split("\n").length, 1);
+		assert.match(r.stderr, /trust/);
+		for (const flag of ["-na", "--no-approve"]) assert.deepEqual(launch(s, ["--link", flag]).args, ["-e", s.packageRoot, flag]);
+	});
+
+	it("an isolated home ignores a project declaration: the project cannot turn isolation off", () => {
 		const s = sandbox();
 		writeSettings(join(s.cwd, ".pi"), ["npm:brigadev"]);
 		launch(s, []); // create the home first so its hint does not mix in
 		const r = launch(s, []);
-		assert.ok(!r.args.includes("-e"));
-		assert.equal(r.stderr.trim().split("\n").length, 1);
-		assert.match(r.stderr, /trust/);
-		for (const flag of ["-na", "--no-approve"]) assert.deepEqual(launch(s, [flag]).args, ["-e", s.packageRoot, flag]);
+		assert.deepEqual(r.args, injected(s));
+		assert.equal(r.stderr, "");
 	});
 
 	it("ignores unrelated packages and missing, malformed, or non-array settings", () => {
