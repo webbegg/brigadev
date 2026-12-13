@@ -281,7 +281,7 @@ commits, so git needs a `user.name` and `user.email`. Evals call a model and are
 ## Status and platforms
 
 - **Pre-1.0.** Commands, settings and agent names change as the workflow does; the
-  [CHANGELOG](CHANGELOG.md) records each change.
+  [CHANGELOG](CHANGELOG.md) records each change, and [ROADMAP.md](ROADMAP.md) the path to 1.0.
 - **macOS and Linux.** It is developed on macOS. CI runs the tests on Ubuntu with Node 22 and 24,
   plus the typecheck and the runner's tests. The `brigadev` command supports macOS and Linux only.
 - **On npm.** Releases are published as [`brigadev`](https://www.npmjs.com/package/brigadev);
