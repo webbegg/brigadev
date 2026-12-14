@@ -1,3 +1,4 @@
 [
-	{ "version": 1, "fingerprint": "sha256:54ba4240acb6d283", "note": "Baseline: the served prompts once the decision contract and userWords landed (0.35.0 development)." }
+	{ "version": 1, "fingerprint": "sha256:54ba4240acb6d283", "note": "Baseline: the served prompts once the decision contract and userWords landed (0.35.0 development)." },
+	{ "version": 2, "fingerprint": "sha256:24db4d524e945dd0", "note": "The lazy guides (diagnosis, grill, odd-tracking, delegation) declare their menu workflows in a `when:` frontmatter." }
 ]

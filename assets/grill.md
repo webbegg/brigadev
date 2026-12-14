@@ -1,3 +1,7 @@
+---
+when:
+  workflows: [feature, ticket, issue]
+---
 # brigadev — Grill (lazy-loaded)
 
 Parent session only. Plan a feature by interviewing the user: settle its decisions one question at a time, then have them accept the specs and the tasks. The feature document (`odd-tracking.md`) is the grill's only state: everything asked and answered is written there as it happens.

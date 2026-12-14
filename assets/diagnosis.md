@@ -1,3 +1,7 @@
+---
+when:
+  workflows: [bug-fix, issue]
+---
 # Diagnosis loop
 
 Read this when fixing a bug. A bug starts with a failing test (test-first as in the orchestrator prompt); RED and GREEN are observed, never assumed.

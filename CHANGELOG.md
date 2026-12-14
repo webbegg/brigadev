@@ -8,6 +8,7 @@
 
 ### Added
 
+- **Workflows name their guides.** The lazy guides (`diagnosis.md`, `grill.md`, `odd-tracking.md`, `delegation.md`) declare the menu workflows they serve in a `when:` frontmatter, and a request started from the workflow menu ends with one line naming the matching guides by path. The workflows keep their own references, and a chat without a workflow is unchanged. Prompt contract version 2.
 - **`docs/vocabulary.md`.** A never-say table for text you read (child process, bus, payload, stderr, stdout, and what to say instead). A test scans every string passed to the notify, confirm, select, input, status, and widget calls and fails on a never-say word; no current text uses one.
 - **`rigor: "careful"` in `brigadev.json`.** For every repository or one by its folder name, it makes every branch T2: the `check` risk line says `rigor careful` and asks for verify plus the lenses with R1 and R3, and the PR gate requires the verify. `default` changes nothing, and nothing lowers a tier. `/brigadev:doctor` lists invalid values.
 - **Versioned prompts.** The prompts the package serves carry one version, recorded with the fingerprint of their exact text in `assets/prompt-revisions.json` (version 1 is today's text). `npm test` fails when a served prompt changes without a new entry, and says to run `npm run eval` before adding it. See CONTRIBUTING.md.

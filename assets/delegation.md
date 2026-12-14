@@ -1,3 +1,7 @@
+---
+when:
+  workflows: [feature, bug-fix, refactor, ticket, issue]
+---
 # brigadev — Delegation (lazy-loaded)
 
 Parent session only. Load before launching a writer or verifier, or when one returns. Subagents run synchronously: the call returns their result.

@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readBranchFacts } from "./commit-branch.ts";
+import { guidesLine } from "./guides.ts";
 import { type Workflow, type WorkflowQuestion } from "./workflows.ts";
 import type { ExecFn } from "./worktree-snapshot.ts";
 
@@ -97,15 +98,17 @@ export const workflowListLabel = (workflow: Workflow): string => `${workflow.nam
  * The request text: the workflow body with each `{{id}}` replaced by the
  * answer, verbatim (a multi-line answer becomes a block quote). A body line
  * is left out only when all of its answers were skipped. Throws when a
- * required answer is missing.
+ * required answer is missing. With `guides` (full paths, lib/guides.ts), one
+ * last line names them.
  */
-export function composeRequest(workflow: Workflow, answers: Answers, facts: WorkflowFacts): string {
+export function composeRequest(workflow: Workflow, answers: Answers, facts: WorkflowFacts, guides: readonly string[] = []): string {
 	const missing = missingRequired(workflow, answers, facts);
 	if (missing.length) throw new Error(`required answers missing: ${missing.map((question) => question.id).join(", ")}`);
 	const values = new Map(workflow.questions.map((question) => [question.id, effectiveAnswer(question, answers, facts)]));
 	const lines: string[] = [];
 	for (const line of workflow.body.split("\n")) lines.push(...(composeLine(line, values) ?? []));
-	return lines.join("\n").trim();
+	const request = lines.join("\n").trim();
+	return guides.length > 0 ? `${request}\n\n${guidesLine(guides)}` : request;
 }
 
 /** Choices with the preferred one first, since the select dialog has no preselection. */
