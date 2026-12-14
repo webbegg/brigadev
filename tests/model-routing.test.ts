@@ -81,6 +81,50 @@ describe("resolveAgentRoute", () => {
 	});
 });
 
+describe("tier keys (infinitary-borrowings S9)", () => {
+	const parent = { model: "p/parent", thinking: "high" };
+	const profile = {
+		"brigadev-worker@T2": { model: "a/w2" },
+		"brigadev-worker": { model: "a/w" },
+		"review-*@T2": { model: "a/r2" },
+		"review-*": { model: "a/r" },
+		"brigadev-verify-recheck": { model: "a/recheck" },
+		"*": { model: "a/default" },
+	};
+
+	it("accepts @T0, @T1 and @T2 on a name or a glob, and rejects any other @", () => {
+		const { problems } = parseProfilesFile({ version: 1, profiles: { p: { ...profile, "x@T3": "a/b", "x@": "a/b", "x@T2@T1": "a/b", "*@T2": "a/b" } } });
+		assert.deepEqual(problems, ['profile "p": invalid key "x@T3"', 'profile "p": invalid key "x@"', 'profile "p": invalid key "x@T2@T1"', 'profile "p": invalid key "*@T2"']);
+		const file = { version: 1 as const, profiles: { p: {} } };
+		assert.deepEqual(withRoute(file, "p", "brigadev-worker@T1", { model: "a/b" }).profiles.p, { "brigadev-worker@T1": { model: "a/b" } });
+		assert.throws(() => withRoute(file, "p", "brigadev-worker@T9", { model: "a/b" }), /Invalid routing key/);
+	});
+
+	it("precedence: <agent>@<tier>, <agent>, longest <glob>@<tier>, longest <glob>, then *", () => {
+		assert.equal(routeFor(profile, "brigadev-worker", "T2")?.key, "brigadev-worker@T2");
+		assert.equal(routeFor(profile, "brigadev-worker", "T1")?.key, "brigadev-worker");
+		assert.equal(routeFor(profile, "review-risk", "T2")?.key, "review-*@T2");
+		assert.equal(routeFor(profile, "review-risk", "T0")?.key, "review-*");
+		assert.equal(routeFor(profile, "brigadev-explore", "T2")?.key, "*");
+		assert.equal(routeFor({ "brigadev-worker": { model: "a/w" }, "brigadev-*@T2": { model: "a/g2" } }, "brigadev-worker", "T2")?.key, "brigadev-worker", "an exact name beats a tier glob");
+	});
+
+	it("an unknown tier tries no tier key", () => {
+		assert.equal(routeFor(profile, "brigadev-worker")?.key, "brigadev-worker");
+		assert.equal(routeFor(profile, "review-risk", undefined)?.key, "review-*");
+	});
+
+	it("the recheck routeKey still comes first, and the resolved route names the key used", () => {
+		assert.equal(resolveAgentRoute({ profile, agent: { name: "brigadev-verify" }, parent, routeKey: RECHECK_KEY, tier: "T2" }).profileKey, "brigadev-verify-recheck");
+		const r = resolveAgentRoute({ profile, agent: { name: "brigadev-worker" }, parent, tier: "T2" });
+		assert.deepEqual([r.model, r.profileKey], ["a/w2", "brigadev-worker@T2"]);
+	});
+
+	it("a tier key counts as matched when its agent or glob does", () => {
+		assert.deepEqual(unmatchedKeys({ "brigadev-worker@T2": {}, "review-*@T1": {}, "ghost@T2": {} }, ["brigadev-worker", "review-risk"]), ["ghost@T2"]);
+	});
+});
+
 describe("resolveAgentRoute routeKey (S8: recheck route)", () => {
 	const parent = { model: "claude-bridge/claude-opus-5-5", thinking: "high" };
 	const verify = { name: "brigadev-verify" };

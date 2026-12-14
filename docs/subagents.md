@@ -54,7 +54,7 @@ Override any package agent by name in `~/.pi/agent/agents/<name>.md` or, for tru
 
 ## Model routing profiles
 
-A profile maps the orchestrator and each agent to a model and thinking level. Keys are agent names, prefix globs (`review-*`), `*` for every other agent, and `orchestrator`. An example is in `assets/profiles.example.json`.
+A profile maps the orchestrator and each agent to a model and thinking level. Keys are agent names, prefix globs (`review-*`), `*` for every other agent, and `orchestrator`. An agent name or a glob may end in `@T0`, `@T1`, or `@T2` to apply only when the branch the agent runs on has that risk tier (with `rigor` applied): `brigadev-worker@T2` beats `brigadev-worker`, which beats `review-*@T2`-style tier globs, then plain globs, then `*`. With no git or no base branch the tier is unknown and no `@T` key is tried. The agents view and the run show the key used. An example is in `assets/profiles.example.json`.
 
 ```bash
 /brigadev:profile init                 # add economy / balanced / deep (balanced becomes the default)
