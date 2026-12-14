@@ -43,6 +43,12 @@ the typecheck, and the runner's tests (`cd runner && npm test`). Agent evals
 (`npm run eval`) call a real model, so they are not part of CI; see
 [docs/subagents.md](docs/subagents.md#evals).
 
+The prompts the package serves (`assets/*.md`, `assets/agents/`, `assets/workflows/`, `skills/`, `prompts/`) are
+versioned. A change to any of them fails `npm test` until you append an entry to `assets/prompt-revisions.json`
+with the next version and the fingerprint the failing test prints. Run `npm run eval` on the changed prompts first,
+and name it in the pull request's test plan. Rebase on the latest `main` before the pull request and recompute the
+entry if another revision landed meanwhile.
+
 ## Conventions
 
 Pure logic lives in `lib/` and is covered by `tests/`; extensions in `extensions/` are thin
