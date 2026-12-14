@@ -140,6 +140,53 @@ export interface Classification {
 	tier: Tier;
 	categories: Partial<Record<RiskCategory, string[]>>;
 	lenses: Lens[];
+	/** Set when brigadev.json's `rigor` raised the tier (infinitary-borrowings S6). */
+	rigor?: "careful";
+}
+
+// --- Rigor (infinitary-borrowings S6) ---------------------------------------------
+
+export type Rigor = "default" | "careful";
+const RIGORS: readonly Rigor[] = ["default", "careful"];
+const LENS_ORDER: readonly Lens[] = ["R1", "R2", "R3", "R4", "R5"];
+
+/**
+ * The rigor of a repository from brigadev.json's top-level `rigor`: a string for every repository, or
+ * `{ "default": <rigor>, "repos": { "<repo-slug>": <rigor> } }` where the repository's entry wins. Anything invalid
+ * is ignored (listed in `invalid`), so it can never lower a tier.
+ */
+export function rigorFor(settings: unknown, repoSlug: string): { rigor: Rigor; invalid: string[] } {
+	const raw = (settings as { rigor?: unknown } | undefined)?.rigor;
+	const invalid: string[] = [];
+	const read = (value: unknown, where: string): Rigor | undefined => {
+		if (value === undefined) return undefined;
+		if (RIGORS.includes(value as Rigor)) return value as Rigor;
+		invalid.push(`${where}: ${JSON.stringify(value)} is not "default" or "careful"`);
+		return undefined;
+	};
+	if (raw === undefined) return { rigor: "default", invalid };
+	if (typeof raw === "string") return { rigor: read(raw, "rigor") ?? "default", invalid };
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { rigor: "default", invalid: ["rigor: not a string or an object"] };
+	const entry = raw as Record<string, unknown>;
+	const fallback = read(entry.default, "rigor.default");
+	let own: Rigor | undefined;
+	if (entry.repos !== undefined) {
+		if (typeof entry.repos !== "object" || entry.repos === null || Array.isArray(entry.repos)) invalid.push("rigor.repos: not an object");
+		else
+			for (const [slug, value] of Object.entries(entry.repos)) {
+				const rigor = read(value, `rigor.repos.${slug}`);
+				if (slug === repoSlug) own = rigor;
+			}
+	}
+	for (const key of Object.keys(entry)) if (key !== "default" && key !== "repos") invalid.push(`rigor.${key}: unknown key`);
+	return { rigor: own ?? fallback ?? "default", invalid };
+}
+
+/** `careful` makes the tier T2 and adds R1 and R3 to the lenses; `default` returns the classification unchanged. */
+export function applyRigor<C extends Classification>(c: C, rigor: Rigor): C {
+	if (rigor !== "careful") return c;
+	const lenses = LENS_ORDER.filter((lens) => lens === "R1" || lens === "R3" || c.lenses.includes(lens));
+	return { ...c, tier: "T2", lenses, rigor: "careful" };
 }
 
 const compiled = new Map<string, RegExp>();
@@ -236,7 +283,7 @@ export function formatRiskLine(c: Classification, rounds = DEFAULT_REVIEW_ROUNDS
 			.join(" ");
 	const revise = rounds > 0 ? `≤${rounds} revise rounds` : "no revise rounds";
 	const action = `→ before PR: ${c.tier === "T2" ? "brigadev-verify + " : "review "}${c.lenses.join(",")}, ${revise}`;
-	const line = (compact: boolean) => ["risk", c.tier, entries.length ? detail(compact) : "", action].filter(Boolean).join(" ");
+	const line = (compact: boolean) => ["risk", c.tier, c.rigor ? `rigor ${c.rigor}` : "", entries.length ? detail(compact) : "", action].filter(Boolean).join(" ");
 	return line(false).length <= MAX_LINE ? line(false) : line(true);
 }
 
@@ -313,9 +360,18 @@ export const riskMapFor = (settings: unknown): ((slug: string) => RiskMap) => {
 	return (slug) => mergeRiskMap(DEFAULT_RISK_MAP, risk, slug).map;
 };
 
+/**
+ * The branch's risk under brigadev.json: the risk map's globs plus the repository's `rigor`, so `careful` reads as T2
+ * wherever a tier is read (the check line, the PR gate, tier routing). Undefined outside git, like `branchRisk`.
+ */
+export async function branchRiskFor(exec: ExecFn, cwd: string, settings: unknown): Promise<BranchRisk | undefined> {
+	const result = await branchRisk(exec, cwd, riskMapFor(settings));
+	return result && applyRigor(result, rigorFor(settings, basename(result.root)).rigor);
+}
+
 export async function riskNotice(exec: ExecFn, cwd: string, settings: unknown): Promise<string | undefined> {
 	try {
-		const result = await branchRisk(exec, cwd, riskMapFor(settings));
+		const result = await branchRiskFor(exec, cwd, settings);
 		// With no base branch the tier is unknown: a line would read T0 for a branch whose commits were not seen.
 		if (!result || result.baseUnknown) return undefined;
 		const key = `${result.root}\0${result.branch ?? "HEAD"}`;

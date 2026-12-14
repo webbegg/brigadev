@@ -25,11 +25,11 @@ import { classifyMcpTool, mcpInputPreview } from "../lib/mcp-tools.ts";
 import { bashWritesEvidence, CHECK_TOOL, decideBashCommand, decideFileAccess, EVIDENCE_BLOCK, hideSensitiveResults, isProtectedPath, PLAN_APPROVAL_BLOCK, bashWritesPlanApproval, readReceiptTarget, writesPlanApproval, runYoloDirCommand, secureYoloDirs, sensitiveWords, shellCallOf, tempRoots, trustedTempRoots, type PathVerdict } from "../lib/guard-rules.ts";
 import { decideCommand, isPermissionMode, isSensitivePath, MODE_PROMPT, PERMISSION_MODE, type PermissionMode } from "../lib/permission-policy.ts";
 import { canonicalPath, expandHome, isInside } from "../lib/paths.ts";
-import { decidePrGate, opensPrCreate, PR_FACTS_ERROR_REASON, prCreateDirectory, prGateBlockMessage, prGateDialogText, riskMapFor, UNRESOLVED_DIRECTORY_REASON, type PrGateDecision } from "../lib/pr-gate.ts";
+import { decidePrGate, opensPrCreate, PR_FACTS_ERROR_REASON, prCreateDirectory, prGateBlockMessage, prGateDialogText, UNRESOLVED_DIRECTORY_REASON, type PrGateDecision } from "../lib/pr-gate.ts";
 import { brigadevHome, repoDocsDir } from "../lib/repo-docs.ts";
 import { nodeSshConfigFs, sshEnvReason, sshHost, sshProgramReason } from "../lib/ssh-config.ts";
 import { redact } from "../lib/redact.ts";
-import { branchRisk, type RiskCategory } from "../lib/risk-map.ts";
+import { branchRiskFor, type RiskCategory } from "../lib/risk-map.ts";
 import { agentDir, CHILD_ENV, childAllowedSurfaces, isChildSession, PACKAGE_ROOT, readSettings, writeSettings } from "../lib/runtime.ts";
 import { diffSnapshots, outsideSurfaces, takeSnapshot, type ExecFn, type Snapshot } from "../lib/worktree-snapshot.ts";
 import { isDocPath, worktreeTreeResult } from "../lib/worktree-tree.ts";
@@ -348,7 +348,8 @@ export default function (pi: ExtensionAPI) {
 	const prGateAt = async (dir: string): Promise<{ decision: PrGateDecision; categories: RiskCategory[] } | undefined> => {
 		try {
 			const settings = readSettings();
-			const risk = await branchRisk(exec, dir, riskMapFor(settings));
+			// The repository's `rigor` applies here too: careful reads as T2 at the PR gate (infinitary-borrowings S6).
+			const risk = await branchRiskFor(exec, dir, settings);
 			if (!risk?.branch) return undefined;
 			const docs = repoDocsDir(dir);
 			const head = await worktreeTreeResult(dir, { sourceTree: true, commit: "HEAD" });
@@ -363,6 +364,7 @@ export default function (pi: ExtensionAPI) {
 				branch: risk.branch,
 				ledgerExists: existsSync(join(docs, "reviews", `${branchSlug(risk.branch)}.md`)),
 				baseUnknown: risk.baseUnknown,
+				rigor: risk.rigor,
 			});
 			return { decision, categories: (Object.keys(risk.categories) as RiskCategory[]).filter((category) => category === "security" || category === "data" || category === "contract") };
 		} catch (error) {

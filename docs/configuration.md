@@ -15,7 +15,8 @@ All keys are optional; `PI_CODING_AGENT_DIR` relocates the agent folder.
   "review": { "maxRounds": 2 },
   "plans": { "autoApprove": false },
   "context": { "enabled": true, "compactAt": 160000, "idleCompactMinutes": 60, "idleCompactMin": 100000 },
-  "risk": { "paths": { "data": ["db/**"] }, "repos": { "my-repo": { "security": ["src/policy/**"] } } }
+  "risk": { "paths": { "data": ["db/**"] }, "repos": { "my-repo": { "security": ["src/policy/**"] } } },
+  "rigor": { "default": "default", "repos": { "payments-api": "careful" } }
 }
 ```
 
@@ -29,6 +30,7 @@ All keys are optional; `PI_CODING_AGENT_DIR` relocates the agent folder.
 - `plans.autoApprove`: auto-approve of clean plans. `true` approves every plan whose review is clean, in every session (code writes the `Approved:` line with an `auto-approve` Log line, and the agent builds it); `false` never offers it; absent, the first clean plan of a session offers This session / Always / No. Plans with `(allow)` decisions always wait for `/brigadev:ready`. `/brigadev:autoapprove always|never` writes it, `on|off` sets one session. Anything but a boolean counts as absent.
 - `context`: automatic compaction through Pi's `ctx.compact`. At a turn boundary it compacts when context reaches `compactAt` tokens (`0` turns that rule off); before a request that arrives after `idleCompactMinutes` idle minutes (`0` turns it off) it compacts if context holds at least `idleCompactMin` tokens, then continues. `enabled: false` disables both. It adds no text to the model's context; `/brigadev:doctor` shows the settings and the last compaction.
 - `risk`: extra globs for the risk map (see Review tiers), per category (`data`, `security`, `contract`, `concurrency`, `delivery`) for every repository (`paths`) or one repository by its top-level folder name (`repos`). Additive only: entries raise a tier, never lower it; invalid entries are ignored and `/brigadev:doctor` lists them.
+- `rigor`: `"careful"` treats every branch as T2 (verify plus the classified lenses with R1 and R3) whatever its paths, in the `check` risk line (which says `rigor careful`) and at the PR gate. Give a string for every repository, or `{ "default": ..., "repos": { "<top-level folder name>": ... } }`, where the repository's entry wins. `"default"` (the default) changes nothing; there is no lower rigor. Anything else is ignored and `/brigadev:doctor` lists it. With no base branch, careful still asks at the PR gate. The headless runner's `check` risk line follows it too.
 
 ## Other files and variables
 
