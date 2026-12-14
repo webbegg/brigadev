@@ -8,6 +8,7 @@
 
 ### Added
 
+- **`subagent` takes the user's words.** The new `userWords` field (single and parallel) reaches the agent first, unchanged, as `## User's words (verbatim)` before `## Task`, so the request a summary was made from takes precedence over it. `assets/delegation.md` tells the parent to pass it. Some `subagent` field descriptions got shorter to keep the tool definitions within budget.
 - **A decision log.** Every `ask_user_choice` dialog you see leaves one line in `<repo docs>/decisions/<branch>.jsonl`: the question, the agent's lead, the options, the recommended one, and whether you chose an option, wrote your own answer, or dismissed it. `/brigadev:stats` adds a `decisions` line for its window: how many were asked and dismissed, and how often you chose the recommended option. A failed write never fails the question.
 - **`docs/primitives.md` lists the building blocks.** The evidence gate, guard, subagent run, workflow, feature document and plan receipts, risk map, profiles, check, and bus, each with its purpose, owner file, and entry points, so a new feature arranges them instead of adding a parallel one. A test keeps every named file real.
 
