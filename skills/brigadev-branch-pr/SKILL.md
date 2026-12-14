@@ -43,7 +43,7 @@ Deciding what goes into each commit, creating or preparing a pull request, or sp
 
 Above ~400 changed lines (additions + deletions, generated files excluded), slice by work unit; the budget shapes slicing, never the code: never delete comments, docs, or tests, or compress code, to fit. One honest slicing pass; if no cohesive split fits, report the count and why. Wide mechanical refactors slice as expand–contract.
 
-Unless the feature document already records a strategy, ask once with `ask_user_choice`, in this order: **Feature branch chain** (draft tracker PR; children target the tracker or their parent; nothing lands until the chain completes), **Stacked to the default branch** (each slice lands in order), **One single PR** (least recommended). Record the choice as the delivery strategy; it does not authorize push or PR creation. Branch mechanics and the Chain Context block: `references/chaining-details.md`. A polluted diff (another slice's changes) is a base bug: retarget or rebase.
+Unless the feature document already records a strategy, ask once with `ask_user_choice`, Feature branch chain recommended, in this order: **Feature branch chain** (draft tracker PR; children target the tracker or their parent; nothing lands until the chain completes), **Stacked to the default branch** (each slice lands in order), **One single PR** (least recommended). Record the choice as the delivery strategy; it does not authorize push or PR creation. Branch mechanics and the Chain Context block: `references/chaining-details.md`. A polluted diff (another slice's changes) is a base bug: retarget or rebase.
 
 ## PR body
 

@@ -12,7 +12,7 @@ Each phase ends with its Log line (`- Lk (<date>): <text>`), whose text is `Gril
 ## 1. Grill
 
 1. Explore first: read the code and docs the topic touches, and run a probe that fails on the current code (for a bug, its reproduction); log the command and its output. Never ask what the code or docs answer.
-2. Ask one question per `ask_user_choice` call, never a batch: 2–6 options, each option's `description` its consequence or tradeoff, the recommended option marked by passing its 1-based number as `recommended`, free text allowed. Ask first what other questions depend on. Number questions `q1`, `q2`, … across the whole grill.
+2. Ask one question per `ask_user_choice` call, never a batch: your answer first as `lead`, 2–5 options, each option's `description` its consequence or tradeoff, the recommended option marked by passing its 1-based number as `recommended`, free text allowed. Ask first what other questions depend on. Number questions `q1`, `q2`, … across the whole grill.
 3. After each answer, before the next question, write it down:
    - a new fork: append `- Dn: <decision> (qN)` to `## Decisions`;
    - an answer that refines an existing decision: rewrite that `Dn` and add `qN` to its citation list, `(q1, q2, q3)`;

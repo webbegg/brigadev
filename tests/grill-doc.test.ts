@@ -60,8 +60,8 @@ describe("assets/grill.md (terminal-grill S2)", () => {
 		has(section("1. Grill"), ["Explore first", "a probe that fails on the current code", "its reproduction", "log the command and its output", "Never ask what the code or docs answer"], "explore");
 	});
 
-	it("Grill: one question per ask_user_choice, 2–6 options with their tradeoff, the recommended one marked, numbered qN", () => {
-		has(section("1. Grill"), ["one question per `ask_user_choice` call", "never a batch", "2–6 options", "`description`", "`recommended`", "free text allowed", "`q1`, `q2`"], "questions");
+	it("Grill: one question per ask_user_choice, the answer first, 2–5 options with their tradeoff, the recommended one marked, numbered qN", () => {
+		has(section("1. Grill"), ["one question per `ask_user_choice` call", "never a batch", "your answer first as `lead`", "2–5 options", "`description`", "`recommended`", "free text allowed", "`q1`, `q2`"], "questions");
 	});
 
 	it("Grill: each answer is written before the next question: a new decision or a refined one, cited at the end of the line, and a Log line", () => {

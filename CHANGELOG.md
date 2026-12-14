@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`ask_user_choice` follows a decision contract.** A call now needs `lead` (the agent's answer, one line, up to 160 characters, shown first under the question), takes an optional `evidence` line (up to 400 characters), offers 2–5 options instead of 2–6, and must mark one as `recommended`. A call that breaks any rule is refused, in every mode, with each problem named, before anything is shown. The grill, the orchestrator prompt, the branch-pr skill, and the PR pickers of the team review and PR feedback workflows (now up to 4 PRs plus "Another PR", the most recently updated recommended) follow it. The runner's own `ask_user_choice` keeps its rules.
+
 ### Added
 
 - **`docs/primitives.md` lists the building blocks.** The evidence gate, guard, subagent run, workflow, feature document and plan receipts, risk map, profiles, check, and bus, each with its purpose, owner file, and entry points, so a new feature arranges them instead of adding a parallel one. A test keeps every named file real.
