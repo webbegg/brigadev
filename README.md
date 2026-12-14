@@ -314,6 +314,7 @@ commits, so git needs a `user.name` and `user.email`. Evals call a model and are
 - [docs/safety.md](docs/safety.md): the guard, permission modes, session grants, protected paths
 - [docs/evidence-gate.md](docs/evidence-gate.md): what counts as evidence and what the PR gate checks
 - [docs/primitives.md](docs/primitives.md): the reusable building blocks, their owners and entry points
+- [docs/vocabulary.md](docs/vocabulary.md): the words the screen never uses, and what it says instead
 - [docs/subagents.md](docs/subagents.md): the agents, evals, overrides, profiles and cost
 - [docs/claude-bridge.md](docs/claude-bridge.md): Claude Code hooks under `pi-claude-bridge`
 - [runner/README.md](runner/README.md): the durable ticket runner and its containment
