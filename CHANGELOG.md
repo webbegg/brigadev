@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`docs/primitives.md` lists the building blocks.** The evidence gate, guard, subagent run, workflow, feature document and plan receipts, risk map, profiles, check, and bus, each with its purpose, owner file, and entry points, so a new feature arranges them instead of adding a parallel one. A test keeps every named file real.
+
 ## [0.34.0] - 2026-12-12
 
 ### Changed
