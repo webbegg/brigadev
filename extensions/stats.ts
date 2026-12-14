@@ -1,7 +1,8 @@
 /**
  * brigadev stats: /brigadev:stats reports cost by phase, context percentiles,
  * cache rebuilds, evidence-gate activity, run outcomes (per workflow), and failed
- * subagent runs from Pi's session logs.
+ * subagent runs from Pi's session logs, plus the decisions asked in the window
+ * (the decision log) and how often the recommended option was chosen.
  *
  * A user command only: no tools, no hooks, no prompt text (zero per-turn tokens).
  *   /brigadev:stats        the current session
@@ -10,6 +11,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { decisionsFrom, readDecisionDir, renderDecisions, summarizeDecisions } from "../lib/decision-log.ts";
 import { repoDocsDir } from "../lib/repo-docs.ts";
 import { isChildSession, PACKAGE_WORKFLOWS_DIR } from "../lib/runtime.ts";
 import { computeStats, readEvidenceDir, readSessionFile, readWorkflowNames, renderStats, sessionFiles, type SessionLog } from "../lib/stats.ts";
@@ -50,7 +52,9 @@ export default function (pi: ExtensionAPI) {
 			const label = scope.kind === "current" ? "current session" : scope.kind === "all" ? "all sessions of this project" : `sessions of the last ${scope.days} days`;
 			const { userDir, repoDir } = workflowDirs(ctx.cwd);
 			const stats = computeStats(sessions, readEvidenceDir(repoDocsDir(ctx.cwd)), { workflows: readWorkflowNames([PACKAGE_WORKFLOWS_DIR, userDir, repoDir]) });
-			ctx.ui.notify(renderStats(stats, label).join("\n"), "info");
+			const from = decisionsFrom(scope, sessions[0].entries);
+			const decisions = renderDecisions(summarizeDecisions(readDecisionDir(repoDocsDir(ctx.cwd)), from));
+			ctx.ui.notify([...renderStats(stats, label), ...decisions].join("\n"), "info");
 		},
 	});
 }

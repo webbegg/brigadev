@@ -11,7 +11,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Editor, type EditorTheme, Key, matchesKey, Text, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { askWithDialogs } from "../lib/choice-dialog.ts";
+import { readCurrentBranch } from "../lib/commit-branch.ts";
 import { decisionProblems } from "../lib/decision-contract.ts";
+import { appendDecision, type DecisionOutcome } from "../lib/decision-log.ts";
+import { repoDocsDir } from "../lib/repo-docs.ts";
 import { askChoice } from "../lib/human-prompt.ts";
 import { isChildSession } from "../lib/runtime.ts";
 
@@ -20,6 +23,8 @@ interface ChoiceDetails {
 	options: string[];
 	answer: string | null;
 	wasCustom?: boolean;
+	/** Why the decision log could not be written; the answer stands. */
+	logError?: string;
 }
 
 const OptionSchema = Type.Object({
@@ -173,9 +178,17 @@ export default function (pi: ExtensionAPI) {
 				};
 			}), signal ?? ctx.signal);
 
-			if (!result) return { content: [{ type: "text", text: "The user dismissed the question without answering. Stop and wait for them." }], details: details(null) };
-			if (result.wasCustom) return { content: [{ type: "text", text: `The user answered: ${result.answer}` }], details: details(result.answer, true) };
-			return { content: [{ type: "text", text: `The user chose: ${labels.indexOf(result.answer) + 1}. ${result.answer}` }], details: details(result.answer) };
+			// The dialog was shown: record what was asked and what the user did (infinitary-borrowings S3). An aborted run is not
+			// the user's dismissal, so it is not recorded.
+			const aborted = (signal ?? ctx.signal)?.aborted === true;
+			const outcome: DecisionOutcome = !result ? "dismissed" : result.wasCustom ? "custom" : "chosen";
+			const branch = await readCurrentBranch((command, args, options) => pi.exec(command, args, options), ctx.cwd);
+			const logged = aborted ? ({ ok: true } as const) : appendDecision(repoDocsDir(ctx.cwd), { v: 1, ts: new Date().toISOString(), branch, question: params.question, lead, options: labels, recommended: recommended + 1, outcome, chosen: result?.answer ?? null });
+			const withLog = (d: ChoiceDetails): ChoiceDetails => (logged.ok ? d : { ...d, logError: logged.error });
+
+			if (!result) return { content: [{ type: "text", text: "The user dismissed the question without answering. Stop and wait for them." }], details: withLog(details(null)) };
+			if (result.wasCustom) return { content: [{ type: "text", text: `The user answered: ${result.answer}` }], details: withLog(details(result.answer, true)) };
+			return { content: [{ type: "text", text: `The user chose: ${labels.indexOf(result.answer) + 1}. ${result.answer}` }], details: withLog(details(result.answer)) };
 		},
 
 		renderCall(args, theme) {
