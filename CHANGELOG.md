@@ -8,6 +8,7 @@
 
 ### Added
 
+- **Writer worktrees (opt-in).** With `subagents.writerWorktree: true`, each writer runs in its own detached worktree of HEAD with `node_modules` (or `subagents.writerWorktreeLinks`) linked in, and returns a `patch.diff` (new, deleted, and binary files included) with its summary and any paths outside its surfaces; the worktree is always removed, and the parent applies the patch. Its checks are not recorded as evidence. A launch is refused while the parent has uncommitted changes inside the writer's surfaces.
 - **Profiles route by risk tier.** A profile key may end in `@T0`, `@T1`, or `@T2` (`brigadev-worker@T2`, `review-*@T2`) to pick a model only when the branch the agent runs on has that tier, `rigor` included. Precedence: tier key of the name, the name, tier glob, glob, `*`; an unknown tier uses no tier key. The tier is read only when the profile has a tier key.
 - **Workflows name their guides.** The lazy guides (`diagnosis.md`, `grill.md`, `odd-tracking.md`, `delegation.md`) declare the menu workflows they serve in a `when:` frontmatter, and a request started from the workflow menu ends with one line naming the matching guides by path. The workflows keep their own references, and a chat without a workflow is unchanged. Prompt contract version 2.
 - **`docs/vocabulary.md`.** A never-say table for text you read (child process, bus, payload, stderr, stdout, and what to say instead). A test scans every string passed to the notify, confirm, select, input, status, and widget calls and fails on a never-say word; no current text uses one.

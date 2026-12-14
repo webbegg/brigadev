@@ -100,6 +100,8 @@ export interface BrigadevSettings {
 	/** Revise rounds after the review before the PR (lib/risk-map.ts): an integer 0 to 5, default 2; the `check` risk line names it. */
 	review?: { maxRounds?: number };
 	/** `careful` treats every branch as T2 (lib/risk-map.ts `rigorFor`): a string for every repository, or `{ default, repos.<slug> }`. */
+	/** Writer worktrees (lib/writer-worktree.ts): off by default; links default to node_modules. */
+	subagents?: { writerWorktree?: boolean; writerWorktreeLinks?: string[] };
 	rigor?: "default" | "careful" | { default?: "default" | "careful"; repos?: Record<string, "default" | "careful"> };
 	/** Pi's codemode tool in the parent session; on unless false (/brigadev:codemode). */
 	codemode?: boolean;

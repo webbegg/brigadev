@@ -708,7 +708,8 @@ export async function runChild(options: RunOptions, deps: ChildRunDeps): Promise
 		if (aborted) {
 			// The folder is written before the error leaves, so the parent can be told where the partial run is.
 			saveArtifacts(options, result, deps);
-			throw new Error(result.artifactsDir ? `Subagent was aborted (partial run saved in ${result.artifactsDir})` : "Subagent was aborted");
+			// The partial result rides on the error, so a caller (a writer worktree) can still save next to it.
+			throw Object.assign(new Error(result.artifactsDir ? `Subagent was aborted (partial run saved in ${result.artifactsDir})` : "Subagent was aborted"), { result });
 		}
 		if (structured && !failed(result)) {
 			const check = checkStructuredRun(result.messages, options.schema!);

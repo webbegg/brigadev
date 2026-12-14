@@ -28,7 +28,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readCurrentBranch } from "../lib/commit-branch.ts";
-import { appendEvidence, checkDirectory, checkKind, evidenceFile, pipefailCommand, runRecordFromResult, settleRunTree, type ToolResultLike } from "../lib/evidence.ts";
+import { appendEvidence, checkDirectory, checkKind, evidenceFile, pipefailCommand, recordsEvidence, runRecordFromResult, settleRunTree, type ToolResultLike } from "../lib/evidence.ts";
 import { repoDocsDir } from "../lib/repo-docs.ts";
 import { CHILD_ENV } from "../lib/runtime.ts";
 import type { ExecFn } from "../lib/worktree-snapshot.ts";
@@ -91,7 +91,7 @@ export default function (pi: ExtensionAPI) {
 				topLevel: after?.root,
 				agent: process.env[CHILD_ENV.AGENT] || "parent",
 			});
-			if (record) appendEvidence(evidenceFile(repoDocsDir(dir), branch), record);
+			if (record && recordsEvidence()) appendEvidence(evidenceFile(repoDocsDir(dir), branch), record);
 		} catch {
 			// Evidence is best effort: a failed write must not disturb the run.
 		}

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyCommand, COMMAND_KIND } from "./command-classifier.ts";
 import { readCurrentBranch } from "./commit-branch.ts";
-import { appendEvidence, buildRunRecord, type CheckContext, checkDirectory, checkKind, checkOutcome, type CheckOutcome, type EvidenceRecord, evidenceFile, readEvidence, type RunRecord, settleRunTree } from "./evidence.ts";
+import { appendEvidence, recordsEvidence, buildRunRecord, type CheckContext, checkDirectory, checkKind, checkOutcome, type CheckOutcome, type EvidenceRecord, evidenceFile, readEvidence, type RunRecord, settleRunTree } from "./evidence.ts";
 import { repoDocsDir } from "./repo-docs.ts";
 import { riskNotice } from "./risk-map.ts";
 import type { ExecFn } from "./worktree-snapshot.ts";
@@ -492,8 +492,10 @@ export async function runCheck(request: CheckRequest, env: CheckEnvironment): Pr
 				record.outcome = settled.note ? "unknown" : outcome;
 				outcome = record.outcome;
 				const file = evidenceFile(repoDocsDir(dir), branch);
-				appendEvidence(file, record);
-				recorded = true;
+				if (recordsEvidence()) {
+					appendEvidence(file, record);
+					recorded = true;
+				}
 				progress = noProgressFor(file, record);
 			}
 		}

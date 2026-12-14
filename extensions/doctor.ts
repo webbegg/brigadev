@@ -11,6 +11,7 @@ import { applyBridgeHooksPatch, findBridge, readBridgeStatus } from "../lib/brid
 import { describeContextControl, lastCompaction, resolveContextSettings } from "../lib/context-control.ts";
 import { CLAUDE_BRIDGE_PROVIDER } from "../lib/cost.ts";
 import { analyzeTools, reviewWarnings, rigorWarnings, riskWarnings, type ToolInfo } from "../lib/doctor.ts";
+import { writerWorktreeSettings } from "../lib/writer-worktree.ts";
 import { profilesPath, readProfiles } from "../lib/profiles-store.ts";
 import { repoDocsDir } from "../lib/repo-docs.ts";
 import { isChildSession, readSettings, settingsPath } from "../lib/runtime.ts";
@@ -75,6 +76,7 @@ export default function (pi: ExtensionAPI) {
 			for (const warning of riskWarnings(settings.risk)) mark(false, `risk: ${warning}`);
 			for (const warning of reviewWarnings(settings.review)) mark(false, warning);
 			for (const warning of rigorWarnings(settings.rigor)) mark(false, warning);
+			for (const warning of writerWorktreeSettings(settings).invalid) mark(false, `${warning} (ignored)`);
 			mark(true, describeContextControl(resolveContextSettings((settings as Record<string, unknown>).context), lastCompaction(), Date.now()));
 			if (typeof pi.getAllTools === "function") {
 				const report = analyzeTools(pi.getAllTools() as ToolInfo[]);

@@ -484,6 +484,14 @@ export function buildVerifyRecord(input: { ts: string; branch: string | null; tr
 	return record;
 }
 
+/** Set in a writer worktree's child (lib/writer-worktree.ts): its checks are not evidence for the parent's tree. */
+export const NO_EVIDENCE_ENV = "BRIGADEV_NO_EVIDENCE";
+
+/** False in a writer worktree's child: nothing that runs there is written to the evidence log. A parent session ignores the flag. */
+export function recordsEvidence(env: NodeJS.ProcessEnv = process.env): boolean {
+	return !(env.BRIGADEV_CHILD === "1" && env[NO_EVIDENCE_ENV] === "1");
+}
+
 export function branchSlug(branch: string | null): string {
 	return branch ? branch.replace(/[^A-Za-z0-9._-]+/g, "-") : "detached";
 }
