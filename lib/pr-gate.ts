@@ -10,7 +10,8 @@ import { basename, blankHeredocs, classifyCommand, ghGroupAction, segmentDirecto
 import type { EvidenceRecord, RunRecord, VerifyRecord } from "./evidence.ts";
 import type { RiskCategory, Tier } from "./risk-map.ts";
 
-export type PrGateDecision = { action: "allow" | "ask"; reasons: string[]; note?: string };
+/** `rigorOnly`: the missing verify is asked only because `rigor: "careful"` made a branch with no risky path T2 (#184). */
+export type PrGateDecision = { action: "allow" | "ask"; reasons: string[]; note?: string; rigorOnly?: true };
 
 export interface PrGateInput {
 	tier: Tier;
@@ -88,11 +89,15 @@ function redThenGreen(runs: readonly RunRecord[], after: string): boolean {
 	return false;
 }
 
+/** The reason's detail when a T2 comes only from `rigor: "careful"`. */
+const CAREFUL_DETAIL = "rigor careful";
+
 export function decidePrGate(input: PrGateInput): PrGateDecision {
 	const { tier, branch } = input;
 	const early = [headTestReason(input), reproReason(input)].filter((reason): reason is string => reason !== undefined);
 	if (tier === "T0" && !input.baseUnknown) return early.length > 0 ? { action: "ask", reasons: early } : { action: "allow", reasons: [] };
 	const reasons: string[] = early;
+	let rigorOnly = false;
 	if (input.baseUnknown && (tier !== "T2" || input.rigor === "careful")) reasons.push(UNKNOWN_BASE_REASON);
 	const verifies = input.records.filter((r): r is VerifyRecord => r.type === "verify" && r.branch === branch && r.outcome !== "failed");
 	// The latest by time; among equal times the one recorded last (the log is append-only).
@@ -102,10 +107,12 @@ export function decidePrGate(input: PrGateInput): PrGateDecision {
 	const decided = latestOf(verifies.filter((r) => r.outcome === "clean" || r.outcome === "blockers"));
 
 	if (tier === "T2" && !latest) {
-		const detail = T2_CATEGORIES.flatMap((category) => {
-			const paths = input.categories[category];
-			return paths?.length ? [`${category}: ${paths[0]}`] : [];
+		const paths = T2_CATEGORIES.flatMap((category) => {
+			const found = input.categories[category];
+			return found?.length ? [`${category}: ${found[0]}`] : [];
 		}).join(", ");
+		rigorOnly = !paths && input.rigor === "careful";
+		const detail = paths || (rigorOnly ? CAREFUL_DETAIL : "");
 		reasons.push(`T2 branch${detail ? ` (${detail})` : ""} has no brigadev-verify run`);
 	} else if (tier === "T2" && !decided) {
 		// A verify counts only with a definite result (clean or blockers); one that ended unverified proved nothing.
@@ -124,6 +131,7 @@ export function decidePrGate(input: PrGateInput): PrGateDecision {
 	}
 
 	const decision: PrGateDecision = { action: reasons.length > 0 ? "ask" : "allow", reasons };
+	if (rigorOnly) decision.rigorOnly = true;
 	if (tier === "T1" && !input.ledgerExists) decision.note = NO_LEDGER_NOTE;
 	return decision;
 }
@@ -162,7 +170,12 @@ export function prGateDialogText(decision: PrGateDecision): string {
 export function prGateBlockMessage(decision: PrGateDecision, categories: readonly RiskCategory[], action = "gh pr create"): string {
 	const joined = decision.reasons.join("; ");
 	const steps: string[] = [];
-	if (/no brigadev-verify run/.test(joined)) steps.push(`run one brigadev-verify for this branch with \`Risk: ${categories.length > 0 ? categories.join(",") : "<category>"}\` in the launch reason`);
+	if (/no brigadev-verify run/.test(joined)) {
+		// A careful T2 with no risky path has no category to name: say where the T2 comes from (#184).
+		const careful = categories.length === 0 && decision.rigorOnly === true;
+		const category = categories.length > 0 ? categories.join(",") : careful ? "<the category that fits the change>" : "<category>";
+		steps.push(`run one brigadev-verify for this branch with \`Risk: ${category}\` in the launch reason${careful ? " (rigor careful makes every branch T2)" : ""}`);
+	}
 	if (joined.includes(UNKNOWN_BASE_REASON)) steps.push("make the default branch resolvable (fetch origin, or create `main`/`master`, or set `git config init.defaultBranch <name>`) so the branch's committed changes can be classified");
 	if (joined.includes(NO_HEAD_TEST_REASON)) steps.push("commit your changes, then run the tests with `check` on the clean working tree, the full suite with no `focus` or `command` (a run with uncommitted source edits does not vouch for HEAD)");
 	if (joined.includes(HEAD_TREE_ERROR_REASON) || joined.includes(PR_FACTS_ERROR_REASON)) steps.push("fix the git problem (a corrupt index, a stuck lock, an unreadable evidence log)");

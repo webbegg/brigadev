@@ -137,6 +137,16 @@ describe("decidePrGate", () => {
 		it("the block message says how to clear it", () => {
 			assert.match(prGateBlockMessage(decide("T0", [], { baseUnknown: true }), []), /base branch/);
 		});
+		it("a T2 that comes only from rigor careful says so, in the reason and the block message (#184)", () => {
+			const decision = decidePrGate({ tier: "T2", categories: {}, records: [], branch: BRANCH, ledgerExists: true, rigor: "careful" });
+			assert.deepEqual(decision.reasons, ["T2 branch (rigor careful) has no brigadev-verify run"]);
+			const message = prGateBlockMessage(decision, []);
+			assert.match(message, /rigor careful makes every branch T2/);
+			assert.match(message, /`Risk: <the category that fits the change>`/);
+			assert.equal(decision.rigorOnly, true, "the decision carries the fact; the block message does not parse the reason");
+			assert.doesNotMatch(prGateBlockMessage({ ...decision, rigorOnly: undefined }, []), /rigor careful makes/);
+			assert.equal(decidePrGate({ tier: "T2", categories: { security: ["lib/x.ts"] }, records: [], branch: BRANCH, ledgerExists: true, rigor: "careful" }).rigorOnly, undefined);
+		});
 	});
 
 	describe("review ledger", () => {
