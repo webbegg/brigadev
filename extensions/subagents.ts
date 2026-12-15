@@ -30,7 +30,7 @@ import { repoDocsDir } from "../lib/repo-docs.ts";
 import { createSemaphore } from "../lib/semaphore.ts";
 import { runLaunch, toResult, type Details, type LaunchHooks, type LaunchTask, type TaskView } from "../lib/subagent-launch.ts";
 import { admitLaunch, enterVerifyAdmission, parseRecheck, pendingVerifies, reserveVerify, riskCategories, verifyBudget, VERIFY_AGENT, writerConflicts, type ActiveWriter, type LaunchRequest, type SkillRef } from "../lib/delegation.ts";
-import { appendEvidence, buildVerifyRecord, evidenceFile, readEvidence, type EvidenceRecord } from "../lib/evidence.ts";
+import { appendEvidence, buildVerifyRecord, evidenceFile, NO_EVIDENCE_ENV, readEvidence, type EvidenceRecord } from "../lib/evidence.ts";
 import { readCurrentBranch } from "../lib/commit-branch.ts";
 import { RECHECK_KEY, resolveAgentRoute, resolveModelRef, type ResolvedRoute, type RouteTier } from "../lib/model-routing.ts";
 import { branchRiskFor } from "../lib/risk-map.ts";
@@ -43,6 +43,7 @@ import { afterCleanReview, PLAN_AUTO_ENTRY, savedAutoApprove, type AfterReviewIo
 import { cleanText } from "../lib/plan-summary.ts";
 import { loadOutputSchema } from "../lib/structured-output.ts";
 import { type ExecFn, takeSnapshot } from "../lib/worktree-snapshot.ts";
+import { createWriterWorktree, dirtySurfaces, exemptFromWorktree, finishWriterWorktree, worktreeNote, writerWorktreeSettings } from "../lib/writer-worktree.ts";
 import { displayPath, localDate } from "../lib/plan-docs.ts";
 import { nextStepAfterReview, PLAN_REVIEW_AGENT, preparePlanReview, recordReviewFile, type PreparedReview } from "../lib/plan-review.ts";
 import { worktreeTreeResult } from "../lib/worktree-tree.ts";
@@ -506,6 +507,24 @@ export default function (pi: ExtensionAPI) {
 			return undefined;
 		});
 		if (problems.length > 0) return reject(`Launch rejected by brigadev delegation rules:\n- ${problems.join("\n- ")}`);
+		// Writer worktrees (infinitary-borrowings S10), opt-in: each writer (not one already on a `.worktrees/` checkout) gets a
+		// detached worktree of HEAD; uncommitted parent changes inside its surfaces refuse the launch, since the worktree lacks them.
+		const worktreeSettings = writerWorktreeSettings(readSettings());
+		const worktreeTasks = worktreeSettings.enabled
+			? resolved.flatMap(({ request, agent }, i) => (agent?.writer && !exemptFromWorktree(request.allowedEditSurfaces ?? []) ? [i] : []))
+			: [];
+		const worktreeRoot = worktreeTasks.length > 0 ? (await exec("git", ["rev-parse", "--show-toplevel"], { cwd, timeout: 15_000 })).stdout.trim() : "";
+		const worktreeMissing = new Map<number, string[]>();
+		if (worktreeTasks.length > 0) {
+			if (!worktreeRoot || canonicalPath(worktreeRoot) !== canonicalPath(cwd)) return reject("Launch rejected by brigadev delegation rules:\n- subagents.writerWorktree needs the project to be the repository's top level");
+			for (const i of worktreeTasks) {
+				const dirty = await dirtySurfaces(exec, worktreeRoot, resolved[i].request.allowedEditSurfaces ?? []);
+				if (dirty.inside.length) problems.push(`${requests.length > 1 ? `task ${i + 1}: ` : ""}uncommitted changes inside the writer's surfaces would be missing from its worktree; commit or stash them first: ${dirty.inside.join(", ")}`);
+				worktreeMissing.set(i, dirty.outside);
+			}
+			if (problems.length > 0) return reject(`Launch rejected by brigadev delegation rules:\n- ${problems.join("\n- ")}`);
+		}
+
 		// Another branch verify on a changed source tree is the user's call.
 		for (const message of asks) {
 			const instead = "Prove the fix with a repro test RED→GREEN via check instead.";
@@ -602,11 +621,31 @@ export default function (pi: ExtensionAPI) {
 					{ mode, tasks, results, signal, hooks },
 					{
 						slots,
-						runAgent: (call) =>
-							runChild(
-								{ cwd, agent: tasks[call.index].agent, request: tasks[call.index].request, taskText: call.taskText, route: call.route, routeLabel: call.routeLabel, schema: schemas[call.index], price, signal: call.signal, onUpdate: call.onUpdate },
-								{ piInvocation },
-							),
+						runAgent: async (call) => {
+							const options = { cwd, agent: tasks[call.index].agent, request: tasks[call.index].request, taskText: call.taskText, route: call.route, routeLabel: call.routeLabel, schema: schemas[call.index], price, signal: call.signal, onUpdate: call.onUpdate };
+							if (!worktreeTasks.includes(call.index)) return runChild(options, { piInvocation });
+							const made = await createWriterWorktree(exec, worktreeRoot, randomUUID().slice(0, 8), worktreeSettings.links);
+							if ("error" in made) throw new Error(`writer worktree: ${made.error}`);
+							let result: RunResult | undefined;
+							let thrown: unknown;
+							try {
+								result = await runChild({ ...options, cwd: made.dir }, { piInvocation, env: { ...process.env, [NO_EVIDENCE_ENV]: "1" } });
+							} catch (error) {
+								thrown = error;
+							}
+							// Success, failure, or abort: the patch is saved in the run folder (an abort's partial one too) and the worktree removed.
+							const artifactsDir = result?.artifactsDir ?? (thrown as { result?: RunResult } | undefined)?.result?.artifactsDir;
+							const patch = await finishWriterWorktree(exec, worktreeRoot, made.dir, { links: worktreeSettings.links, surfaces: tasks[call.index].request.allowedEditSurfaces ?? [], artifactsDir });
+							const note = "error" in patch ? `Writer worktree: no patch (${patch.error}).` : worktreeNote(patch, worktreeMissing.get(call.index) ?? []);
+							if (thrown instanceof Error) {
+								thrown.message = `${thrown.message}\n\n${note}`;
+								throw thrown;
+							}
+							if (thrown !== undefined || !result) throw thrown;
+							result.note = note;
+							if (!("error" in patch)) result.worktreeOutside = patch.outsideSurfaces;
+							return result;
+						},
 						skills: () => skills,
 						writers: {
 							add: (writers) => void activeWriters.push(...writers),

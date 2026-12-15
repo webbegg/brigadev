@@ -11,6 +11,10 @@ import { formatStructured } from "./structured-output.ts";
 export interface RunResult {
 	agent: string;
 	task: string;
+	/** A host note the parent reads after the agent's output, e.g. a writer worktree's patch (lib/writer-worktree.ts). */
+	note?: string;
+	/** Paths a writer worktree's patch changes outside the writer's surfaces: they join the launch's outside-surfaces report. */
+	worktreeOutside?: string[];
 	exitCode: number; // -1 while running
 	messages: Message[];
 	stderr: string;

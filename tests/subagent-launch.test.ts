@@ -367,6 +367,15 @@ describe("runLaunch: the writer backstop", () => {
 		assertClean(h);
 	});
 
+	it("a writer worktree's outside paths join the same report (S10)", async () => {
+		const h = rig([{ writer: true }], { snapshots: [before, before] });
+		h.runner(async () => ({ ...reply("task 0", "answer 0"), worktreeOutside: ["docs/x.md"] }));
+		const launched = await h.launch("single");
+		assert.deepEqual(launched.details.outsideSurfaces, ["docs/x.md"]);
+		assert.deepEqual(launched.warnings, [`${WARNING}: docs/x.md`]);
+		assertClean(h);
+	});
+
 	it("appears in the text the model reads", async () => {
 		const after = new Map([["src/w0/a.ts", "2"], ["README.md", "x"]]);
 		const h = rig([{ writer: true }], { snapshots: [before, after] });
@@ -383,6 +392,12 @@ describe("toResult: a task cancelled while queued", () => {
 		const done = reply("t", "answer");
 		const result = toResult("parallel", { details: { mode: "parallel", results: [done, cancelled("builder")] }, warnings: [] });
 		assert.equal(result.content[0].text, "Parallel: 1/2 succeeded\n\n### [scout] completed\n\nanswer\n\n---\n\n### [builder] cancelled\n\nCancelled before it started.");
+	});
+
+	it("a cancelled task keeps its host note (a writer worktree's patch)", () => {
+		const r = { ...cancelled("builder"), note: "Writer worktree: Patch: /p/patch.diff" };
+		assert.match(toResult("single", { details: { mode: "single", results: [r] }, warnings: [] }).content[0].text, /Patch: \/p\/patch\.diff/);
+		assert.match(toResult("parallel", { details: { mode: "parallel", results: [r] }, warnings: [] }).content[0].text, /Patch: \/p\/patch\.diff/);
 	});
 
 	it("single: reads as a cancelled error", () => {

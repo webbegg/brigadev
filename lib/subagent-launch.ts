@@ -21,7 +21,7 @@ const CANCELLED_TEXT = "Cancelled before it started.";
 const cancelled = (r: RunResult) => runStatus(r) === "cancelled";
 
 /** What the parent reads of a cancelled task: who stopped it, and whether it had started. */
-const cancelledText = (r: RunResult) => (r.cancelledBy === "user" ? `Cancelled by the user${r.startedAt === undefined ? " before it started" : ""}.` : CANCELLED_TEXT);
+const cancelledText = (r: RunResult) => (r.cancelledBy === "user" ? `Cancelled by the user${r.startedAt === undefined ? " before it started" : ""}.` : CANCELLED_TEXT) + (r.note ? `\n\n${r.note}` : "");
 
 /**
  * A model that ran out of quota, credit or rate limit. There is no fallback model: the agent's one model
@@ -59,8 +59,10 @@ export interface LaunchHooks {
  * What the parent reads of one task (S12): a structured result as verdicts, blockers and paths, long text as head and tail,
  * and the path of the full result in the run folder. The tool details keep the whole run for the viewer.
  */
-export const taskOutput = (r: RunResult): string =>
-	compactResult({ structured: !failed(r) ? r.structured : undefined, text: output(r), artifactsDir: r.artifactsDir, notSaved: r.runId !== undefined && r.artifactsDir === undefined });
+export const taskOutput = (r: RunResult): string => {
+	const text = compactResult({ structured: !failed(r) ? r.structured : undefined, text: output(r), artifactsDir: r.artifactsDir, notSaved: r.runId !== undefined && r.artifactsDir === undefined });
+	return r.note ? `${text}\n\n${r.note}` : text;
+};
 
 /** The content the model reads. */
 export function toResult(mode: Details["mode"], { details, warnings }: Launched): LaunchResult {
@@ -285,9 +287,13 @@ export async function runLaunch(input: LaunchInput, deps: LaunchDeps): Promise<L
 
 		const details: Details = { mode, results };
 		const treeAfter = treeBefore ? await deps.snapshot() : undefined;
-		if (treeBefore && treeAfter) {
-			details.outsideSurfaces = outsideSurfaces(diffSnapshots(treeBefore, treeAfter), writerSurfaces);
-			if (details.outsideSurfaces.length > 0) warnings.push(`${OUTSIDE_WARNING}: ${details.outsideSurfaces.join(", ")}`);
+		let outside = treeBefore && treeAfter ? outsideSurfaces(diffSnapshots(treeBefore, treeAfter), writerSurfaces) : undefined;
+		// Writer worktrees change no file here: their patches' outside paths come with their results (lib/writer-worktree.ts).
+		const fromWorktrees = results.flatMap((r) => r.worktreeOutside ?? []);
+		if (fromWorktrees.length > 0) outside = [...new Set([...(outside ?? []), ...fromWorktrees])].sort();
+		if (outside) {
+			details.outsideSurfaces = outside;
+			if (outside.length > 0) warnings.push(`${OUTSIDE_WARNING}: ${outside.join(", ")}`);
 		}
 		return { details, warnings };
 	} finally {
