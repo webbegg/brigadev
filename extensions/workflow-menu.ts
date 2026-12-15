@@ -8,9 +8,10 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { isChildSession, PACKAGE_WORKFLOWS_DIR } from "../lib/runtime.ts";
+import { menuGuides } from "../lib/guides.ts";
+import { ASSETS_ROOT, isChildSession, PACKAGE_WORKFLOWS_DIR } from "../lib/runtime.ts";
 import { askQuestions, composeRequest, gatherFacts, workflowListLabel, type Answers } from "../lib/workflow-run.ts";
-import { loadWorkflows, resolveWorkflow, workflowDirs, type Workflow } from "../lib/workflows.ts";
+import { loadWorkflows, resolveWorkflow, workflowDirs, workflowId, type Workflow } from "../lib/workflows.ts";
 import type { ExecFn } from "../lib/worktree-snapshot.ts";
 
 const SHORTCUT = "alt+w";
@@ -48,7 +49,7 @@ export default function (pi: ExtensionAPI) {
 		while (answers) {
 			let request: string;
 			try {
-				request = composeRequest(workflow, answers, facts);
+				request = composeRequest(workflow, answers, facts, menuGuides(workflow, ASSETS_ROOT));
 			} catch (error) {
 				return ctx.ui.notify(`brigadev: ${error instanceof Error ? error.message : String(error)}`, "error");
 			}

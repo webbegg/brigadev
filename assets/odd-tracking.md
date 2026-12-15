@@ -1,3 +1,7 @@
+---
+when:
+  workflows: [feature, ticket, issue]
+---
 # brigadev — Tracking (lazy-loaded)
 
 Parent session only. Load for multi-session work, work waiting on something external, or work delivered in separate PRs, or when the user asks to track it. Everything else is resumable from the request and `git diff`, and gets no artifacts.
