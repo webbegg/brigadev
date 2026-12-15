@@ -88,6 +88,9 @@ function redThenGreen(runs: readonly RunRecord[], after: string): boolean {
 	return false;
 }
 
+/** The reason's detail when a T2 comes only from `rigor: "careful"`. */
+const CAREFUL_DETAIL = "rigor careful";
+
 export function decidePrGate(input: PrGateInput): PrGateDecision {
 	const { tier, branch } = input;
 	const early = [headTestReason(input), reproReason(input)].filter((reason): reason is string => reason !== undefined);
@@ -105,7 +108,7 @@ export function decidePrGate(input: PrGateInput): PrGateDecision {
 		const detail = T2_CATEGORIES.flatMap((category) => {
 			const paths = input.categories[category];
 			return paths?.length ? [`${category}: ${paths[0]}`] : [];
-		}).join(", ");
+		}).join(", ") || (input.rigor === "careful" ? CAREFUL_DETAIL : "");
 		reasons.push(`T2 branch${detail ? ` (${detail})` : ""} has no brigadev-verify run`);
 	} else if (tier === "T2" && !decided) {
 		// A verify counts only with a definite result (clean or blockers); one that ended unverified proved nothing.
@@ -162,7 +165,12 @@ export function prGateDialogText(decision: PrGateDecision): string {
 export function prGateBlockMessage(decision: PrGateDecision, categories: readonly RiskCategory[], action = "gh pr create"): string {
 	const joined = decision.reasons.join("; ");
 	const steps: string[] = [];
-	if (/no brigadev-verify run/.test(joined)) steps.push(`run one brigadev-verify for this branch with \`Risk: ${categories.length > 0 ? categories.join(",") : "<category>"}\` in the launch reason`);
+	if (/no brigadev-verify run/.test(joined)) {
+		// A careful T2 with no risky path has no category to name: say where the T2 comes from (#184).
+		const careful = categories.length === 0 && joined.includes(`(${CAREFUL_DETAIL})`);
+		const category = categories.length > 0 ? categories.join(",") : careful ? "<the category that fits the change>" : "<category>";
+		steps.push(`run one brigadev-verify for this branch with \`Risk: ${category}\` in the launch reason${careful ? " (rigor careful makes every branch T2)" : ""}`);
+	}
 	if (joined.includes(UNKNOWN_BASE_REASON)) steps.push("make the default branch resolvable (fetch origin, or create `main`/`master`, or set `git config init.defaultBranch <name>`) so the branch's committed changes can be classified");
 	if (joined.includes(NO_HEAD_TEST_REASON)) steps.push("commit your changes, then run the tests with `check` on the clean working tree, the full suite with no `focus` or `command` (a run with uncommitted source edits does not vouch for HEAD)");
 	if (joined.includes(HEAD_TREE_ERROR_REASON) || joined.includes(PR_FACTS_ERROR_REASON)) steps.push("fix the git problem (a corrupt index, a stuck lock, an unreadable evidence log)");
