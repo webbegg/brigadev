@@ -3,12 +3,15 @@
  * real dialog instead of chat text. Adapted from Pi's official question
  * example; adds a recommended marker, number-key selection, and optional
  * free text. Parent session only (subagents return questions to the parent).
+ * Every call follows the decision contract (lib/decision-contract.ts): the
+ * agent's one-line answer leads, evidence follows, 2-5 options, one recommended.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Editor, type EditorTheme, Key, matchesKey, Text, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { askWithDialogs } from "../lib/choice-dialog.ts";
+import { decisionProblems } from "../lib/decision-contract.ts";
 import { askChoice } from "../lib/human-prompt.ts";
 import { isChildSession } from "../lib/runtime.ts";
 
@@ -21,14 +24,18 @@ interface ChoiceDetails {
 
 const OptionSchema = Type.Object({
 	label: Type.String(),
-	description: Type.Optional(Type.String({ description: "Consequence or tradeoff" })),
+	description: Type.Optional(Type.String({ description: "Tradeoff" })),
 });
 
 const Params = Type.Object({
 	question: Type.String(),
-	options: Type.Array(OptionSchema, { description: "2-6 options" }),
-	recommended: Type.Optional(Type.Number({ description: "1-based recommended option" })),
-	allowOther: Type.Optional(Type.Boolean({ description: "Allow free text (default true)" })),
+	// lead and recommended are required by the decision contract (lib/decision-contract.ts), not the schema: Pi's schema check
+	// runs first and would name only them, hiding the call's other problems.
+	lead: Type.Optional(Type.String({ description: "Required: your answer" })),
+	evidence: Type.Optional(Type.String({ description: "Why" })),
+	options: Type.Array(OptionSchema, { description: "2-5 options" }),
+	recommended: Type.Optional(Type.Number({ description: "Required, 1-based" })),
+	allowOther: Type.Optional(Type.Boolean({ description: "Free text, default true" })),
 });
 
 type DisplayOption = { label: string; description?: string; isOther?: boolean };
@@ -40,13 +47,21 @@ export default function (pi: ExtensionAPI) {
 		name: "ask_user_choice",
 		label: "Ask",
 		description:
-			"Ask one focused question with concrete options as a dialog, for real product, design, or delivery decisions only.",
+			"Ask the user one real decision in a dialog.",
 		parameters: Params,
 		executionMode: "sequential",
 
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			const labels = params.options.map((o) => o.label);
 			const details = (answer: string | null, wasCustom?: boolean): ChoiceDetails => ({ question: params.question, options: labels, answer, wasCustom });
+
+			const problems = decisionProblems(params);
+			if (problems.length > 0) {
+				return { content: [{ type: "text", text: `Refused by the decision contract:\n${problems.map((p) => `- ${p}`).join("\n")}` }], details: details(null), isError: true };
+			}
+			// The contract passed, so both are set.
+			const lead = (params.lead ?? "").trim();
+			const evidence = params.evidence?.trim();
 
 			// An RPC client with a UI (T3 Code, any `pi --mode rpc` front end) gets Pi's standard dialogs instead of the TUI component.
 			const dialogs = ctx.mode === "rpc" && ctx.hasUI;
@@ -56,18 +71,14 @@ export default function (pi: ExtensionAPI) {
 					details: details(null),
 				};
 			}
-			if (params.options.length < 2) {
-				return { content: [{ type: "text", text: "Error: give at least 2 options" }], details: details(null), isError: true };
-			}
-
-			const recommended = params.recommended && params.recommended >= 1 && params.recommended <= params.options.length ? params.recommended - 1 : -1;
+			const recommended = (params.recommended ?? 1) - 1;
 			const allOptions: DisplayOption[] = [...params.options, ...(params.allowOther === false ? [] : [{ label: "Something else…", isOther: true }])];
 
 			// The run's abort closes the component through its captured `done`.
 			const askInDialogs = (onClose: (close: () => void) => void) => {
 				const controller = new AbortController();
 				onClose(() => controller.abort());
-				return askWithDialogs(ctx.ui, params.question, params.options, recommended, params.allowOther, controller.signal);
+				return askWithDialogs(ctx.ui, [params.question, lead, evidence].filter(Boolean).join("\n"), params.options, recommended, params.allowOther, controller.signal);
 			};
 			const result = await askChoice(dialogs ? askInDialogs : (onClose) => ctx.ui.custom<{ answer: string; wasCustom: boolean } | null>((tui, theme, _kb, done) => {
 				onClose(() => done(null));
@@ -139,6 +150,8 @@ export default function (pi: ExtensionAPI) {
 						};
 						lines.push(theme.fg("accent", "─".repeat(w)));
 						wrap(" ", theme.fg("text", theme.bold(params.question)));
+						wrap(" ", theme.fg("accent", lead));
+						if (evidence) wrap(" ", theme.fg("muted", evidence));
 						lines.push("");
 						allOptions.forEach((opt, i) => {
 							const selected = i === index;

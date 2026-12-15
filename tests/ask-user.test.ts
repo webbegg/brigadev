@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { after, before, describe, it } from "node:test";
 import { createFakeCtx, createFakePi, type FakeCtx, type FakePi } from "./helpers/fake-pi.ts";
 import { installPiStubs } from "./helpers/pi-stubs-loader.ts";
+import { decisionProblems } from "../lib/decision-contract.ts";
 
 const saved = { ...process.env };
 let uninstall: () => void;
@@ -33,22 +34,90 @@ after(() => {
 const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
 const options = [{ label: "SQLite", description: "file" }, { label: "Postgres" }];
 
+/** A valid decision: the contract's required fields, overridden per test. */
+const valid = { question: "Which database?", lead: "Postgres fits the concurrent writes.", options, recommended: 2 };
+
 /** A TUI session: `ui.custom` builds the real component and stays open until it calls `done`. */
 function session() {
 	const pi: FakePi = createFakePi();
 	askUser(pi);
 	const ctx: FakeCtx = createFakeCtx({ cwd: process.cwd() });
 	(ctx as any).mode = "tui";
-	let component: { handleInput(data: string): void } | undefined;
+	let component: { handleInput(data: string): void; render(width: number): string[] } | undefined;
 	(ctx.ui as any).custom = (factory: Function) =>
 		new Promise((resolve) => {
 			component = factory({ requestRender() {} }, theme, undefined, resolve);
 		});
-	const run = (params: object = {}, signal?: AbortSignal) => pi.tool("ask_user_choice").execute("t1", { question: "Which database?", options, ...params }, signal, undefined, ctx);
-	return { pi, ctx, run, key: (data: string) => component!.handleInput(data) };
+	const run = (params: object = {}, signal?: AbortSignal) => pi.tool("ask_user_choice").execute("t1", { ...valid, ...params }, signal, undefined, ctx);
+	return { pi, ctx, run, key: (data: string) => component!.handleInput(data), render: () => component!.render(80) };
 }
 
+describe("decisionProblems (the decision contract)", () => {
+	it("accepts a valid decision", () => {
+		assert.deepEqual(decisionProblems(valid), []);
+		assert.deepEqual(decisionProblems({ ...valid, evidence: "Two writers today.", options: [...options, ...options, { label: "x" }] }), []);
+	});
+
+	it("names every broken rule", () => {
+		assert.deepEqual(decisionProblems({ options: [{ label: "a" }] }), [
+			"lead: give your answer in one line first (1-160 characters)",
+			"options: give 2-5 options, got 1",
+			"recommended: mark one option with its 1-based number",
+		]);
+	});
+
+	it("lead is one line of at most 160 characters", () => {
+		assert.deepEqual(decisionProblems({ ...valid, lead: "two\nlines" }), ["lead: one line, no line breaks"]);
+		assert.deepEqual(decisionProblems({ ...valid, lead: "x".repeat(161) }), ["lead: at most 160 characters, got 161"]);
+		assert.deepEqual(decisionProblems({ ...valid, lead: "   " }), ["lead: give your answer in one line first (1-160 characters)"]);
+	});
+
+	it("evidence is at most 400 characters", () => {
+		assert.deepEqual(decisionProblems({ ...valid, evidence: "x".repeat(401) }), ["evidence: at most 400 characters, got 401"]);
+	});
+
+	it("options are 2-5 and recommended is one of them", () => {
+		assert.deepEqual(decisionProblems({ ...valid, options: [...options, ...options, ...options] }), ["options: give 2-5 options, got 6"]);
+		assert.deepEqual(decisionProblems({ ...valid, recommended: 3 }), ["recommended: must be between 1 and 2, got 3"]);
+		assert.deepEqual(decisionProblems({ ...valid, recommended: 1.5 }), ["recommended: must be between 1 and 2, got 1.5"]);
+	});
+});
+
 describe("ask_user_choice", () => {
+	it("leaves lead and recommended to the contract check, so Pi's schema check never hides the other problems", () => {
+		const s = session();
+		const required = (s.pi.tool("ask_user_choice").parameters as { required?: string[] }).required ?? [];
+		assert.deepEqual([...required].sort(), ["options", "question"]);
+	});
+
+	it("refuses a call that breaks the decision contract, in every mode, before asking", async () => {
+		for (const mode of ["tui", "print"]) {
+			const s = session();
+			(s.ctx as any).mode = mode;
+			let shown = 0;
+			(s.ctx.ui as any).custom = () => (shown++, new Promise(() => {}));
+			const r = await s.run({ lead: undefined, recommended: undefined });
+			assert.equal(r.isError, true, mode);
+			assert.equal(
+				r.content[0].text,
+				"Refused by the decision contract:\n- lead: give your answer in one line first (1-160 characters)\n- recommended: mark one option with its 1-based number",
+			);
+			assert.equal(shown, 0);
+		}
+	});
+
+	it("the TUI shows the lead under the question, then the evidence", async () => {
+		const s = session();
+		const result = s.run({ evidence: "Two services write at once." });
+		const lines = s.render().map((line) => line.trim());
+		const at = (text: string) => lines.findIndex((line) => line.includes(text));
+		assert.ok(at("Which database?") >= 0 && at("Which database?") < at("Postgres fits"), lines.join("\n"));
+		assert.ok(at("Postgres fits") < at("Two services write at once."), lines.join("\n"));
+		assert.ok(at("Two services write at once.") < at("1. SQLite"), lines.join("\n"));
+		s.key("escape");
+		await result;
+	});
+
 	it("a TUI choice returns the option, and nothing is published on the bus", async () => {
 		const s = session();
 		const result = s.run({ recommended: 2 });
@@ -112,7 +181,7 @@ describe("ask_user_choice", () => {
 			await tick();
 			assert.equal(s.dialogs.length, 1);
 			assert.equal(s.dialogs[0].kind, "select");
-			assert.equal(s.dialogs[0].title, "Which database?");
+			assert.equal(s.dialogs[0].title, "Which database?\nPostgres fits the concurrent writes.");
 			assert.deepEqual(s.dialogs[0].items, ["1. SQLite — file", "2. Postgres (recommended)", "3. Something else…"]);
 			s.dialogs[0].answer("2. Postgres (recommended)");
 			const r = await result;
@@ -127,7 +196,7 @@ describe("ask_user_choice", () => {
 			s.dialogs[0].answer("3. Something else…");
 			await tick();
 			assert.equal(s.dialogs[1].kind, "input");
-			assert.equal(s.dialogs[1].title, "Which database?");
+			assert.equal(s.dialogs[1].title, "Which database?\nPostgres fits the concurrent writes.");
 			s.dialogs[1].answer("  DuckDB ");
 			const r = await result;
 			assert.equal(r.content[0].text, "The user answered: DuckDB");
@@ -138,7 +207,7 @@ describe("ask_user_choice", () => {
 			const s = rpc();
 			const result = s.run({ allowOther: false });
 			await tick();
-			assert.deepEqual(s.dialogs[0].items, ["1. SQLite — file", "2. Postgres"]);
+			assert.deepEqual(s.dialogs[0].items, ["1. SQLite — file", "2. Postgres (recommended)"]);
 			s.dialogs[0].answer("1. SQLite — file");
 			assert.equal((await result).content[0].text, "The user chose: 1. SQLite");
 		});

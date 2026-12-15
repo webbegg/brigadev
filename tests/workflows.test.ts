@@ -286,14 +286,14 @@ describe("package workflows composed", () => {
 		for (const needle of ["Focus: Reliability", "Any other focus: name the chosen lens first", "add the lens that covers any high-risk category the change carries", "and say so"]) assert.ok(text.includes(needle), needle);
 	});
 
-	it("both PR workflows list the same way: 0 PRs ask for a number, 1-5 get ask_user_choice with one option per PR, more than 5 get the 5 most recently updated", () => {
+	it("both PR workflows list the same way: 0 PRs ask for a number, up to 4 get ask_user_choice with one option per PR plus Another PR, more than 4 get the 4 most recently updated", () => {
 		// The paragraph must read the same in both files except for the list command.
 		const listing = (text: string) => /When no pull request is given[^\n]*/.exec(text)?.[0].replace(/`gh pr list[^`]*`/, "`<list>`");
 		const team = compose("team-review", {});
 		const feedback = compose("pr-feedback", {});
 		assert.ok(listing(team));
 		assert.equal(listing(team), listing(feedback));
-		for (const needle of ["ask for a PR number in your reply, then stop", "`ask_user_choice`", "one option per PR (`#number title`)", "free text for another PR", 'add the option "Another PR"', "more than 5", "5 most recently updated"]) assert.ok(team.includes(needle), needle);
+		for (const needle of ["ask for a PR number in your reply, then stop", "`ask_user_choice`", "up to 4", "one option per PR (`#number title`)", 'plus the option "Another PR"', "the most recently updated recommended", "more than 4", "4 most recently updated"]) assert.ok(team.includes(needle), needle);
 		assert.ok(team.includes('--state open --json number,title,url,updatedAt'));
 		assert.ok(feedback.includes('--author @me --state open --json number,title,url,updatedAt,reviewDecision'));
 	});
