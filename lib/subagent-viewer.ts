@@ -1,6 +1,6 @@
-// Pure state for the read-only Agents viewer: the list of runs (queued, running,
-// settled), selection that survives live updates, scroll pinning, and the detail
-// pane of one run. The extension owns the terminal and feeds this the runs it
+// Pure state for the Agents viewer: the list of runs (queued, running, settled),
+// selection that survives live updates, scroll pinning, the detail pane of one
+// run, and the two-press cancel of one live task (#181); it steers nothing. The extension owns the terminal and feeds this the runs it
 // tracks; nothing here imports Pi or the TUI.
 
 import { threadRows } from "./agent-thread.ts";
@@ -142,7 +142,25 @@ export const scrollView = {
 };
 
 /** Key hints: the viewer only reads. */
-export const VIEWER_FOOTER = ["j/k run", "space/J/K scroll", "g/G top/end", "F thread only", "q close"].join(" · ");
+export const VIEWER_FOOTER = ["j/k run", "space/J/K scroll", "g/G top/end", "F thread only", "x cancel", "q close"].join(" · ");
+
+/**
+ * A queued or running task of a launch in flight, which the viewer can cancel: tracked live runs are keyed
+ * `<launch id>:<task index>`, runs read from the branch `r:…`.
+ */
+export const cancellable = (entry: ViewerEntry | undefined): boolean => Boolean(entry?.active && /^\d+:\d+$/.test(entry.key));
+
+/**
+ * One key press for the cancel (#181): the first `x` on a cancellable task arms it, a second `x` on the same task
+ * cancels it (`cancel` is its key); any other key, or `x` on another task, arms that one or disarms.
+ */
+export function cancelPress(armed: string | undefined, entry: ViewerEntry | undefined, data: string): { armed?: string; cancel?: string } {
+	if (data !== "x" || !entry || !cancellable(entry)) return {};
+	return armed === entry.key ? { cancel: entry.key } : { armed: entry.key };
+}
+
+/** The footer: the key hints, or the confirm line while a task is armed. */
+export const viewerFooter = (armed: ViewerEntry | undefined): string => (armed ? `x again: cancel ${armed.result.agent} · any other key keeps it` : VIEWER_FOOTER);
 
 /** The scroll offset to draw: the bottom for a pinned active run, otherwise the stored one kept inside the content. */
 export function autoScroll(state: ScrollState, total: number, visible: number, active: boolean): number {

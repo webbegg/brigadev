@@ -16,7 +16,7 @@ Children never wait on a person: the guard denies what would need confirmation, 
 
 A stall watchdog stops a child that produces no events for 4 minutes (30 minutes while a tool call runs); set `BRIGADEV_STALL_TIMEOUT_MS` and `BRIGADEV_TOOL_STALL_TIMEOUT_MS` to change them. A launch is stopped with one process-group kill.
 
-While agents run, a card above the editor shows model, thinking, tokens, cost, and elapsed time (`ctrl+shift+a` collapses it). `alt+a` or `/brigadev:runs` opens the read-only viewer with every run and its thread.
+While agents run, a card above the editor shows model, thinking, tokens, cost, and elapsed time (`ctrl+shift+a` collapses it). `alt+a` or `/brigadev:runs` opens the viewer with every run and its thread. Pressing `x` twice on a queued or running task cancels that task alone: the other tasks go on, the parent reads `Cancelled by the user.`, and a writer in its worktree still saves its patch in the run folder. The viewer steers nothing else.
 
 ## Evals
 

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import type { RunResult } from "../lib/child-run.ts";
 import { emptyTally } from "../lib/cost.ts";
 import * as viewer from "../lib/subagent-viewer.ts";
-import { autoScroll, buildEntries, entryDetail, listRow, moveSelection, resolveSelection, scrollView, VIEWER_FOOTER, viewerTitle, type RecordedRun, type TrackedRun } from "../lib/subagent-viewer.ts";
+import { autoScroll, buildEntries, cancellable, cancelPress, entryDetail, listRow, moveSelection, resolveSelection, scrollView, VIEWER_FOOTER, viewerFooter, viewerTitle, type RecordedRun, type TrackedRun } from "../lib/subagent-viewer.ts";
 
 const NOW = 1_000_000;
 const result = (over: Partial<RunResult> = {}): RunResult => ({ agent: "scout", task: "map the code", exitCode: 0, messages: [], stderr: "", usage: emptyTally(), stopReason: "stop", ...over });
@@ -240,10 +240,32 @@ describe("entryDetail: user messages after the task show once in the transcript"
 	});
 });
 
-describe("the viewer is read-only", () => {
-	it("its key hints name no steering or abort control, and the module exports none", () => {
-		assert.equal(VIEWER_FOOTER, "j/k run · space/J/K scroll · g/G top/end · F thread only · q close");
+describe("the viewer steers nothing; x cancels one live task (#181)", () => {
+	it("its key hints name the cancel and no steering, and the module exports no steering", () => {
+		assert.equal(VIEWER_FOOTER, "j/k run · space/J/K scroll · g/G top/end · F thread only · x cancel · q close");
 		assert.ok(!/steer|abort|follow/i.test(VIEWER_FOOTER));
 		assert.deepEqual(Object.keys(viewer).filter((name) => /takeover|abort|steer/i.test(name)), []);
+	});
+
+	const live = (id: string, r: RunResult) => buildEntries({ tracked: [tracked(id, r)], recorded: [], now: NOW })[0];
+
+	it("only a queued or running task of a launch in flight can be cancelled", () => {
+		assert.equal(cancellable(live("3:1", runningRun())), true);
+		assert.equal(cancellable(live("3:0", queuedRun())), true);
+		assert.equal(cancellable(live("3:1", doneRun())), false);
+		assert.equal(cancellable(buildEntries({ tracked: [], recorded: [recorded(runningRun(), NOW)], now: NOW })[0]), false, "a run read from the branch");
+		assert.equal(cancellable(undefined), false);
+	});
+
+	it("the first x arms the selected task, a second x on it cancels, any other key or task disarms", () => {
+		const a = live("3:1", runningRun());
+		const b = live("3:2", runningRun());
+		assert.deepEqual(cancelPress(undefined, a, "x"), { armed: "3:1" });
+		assert.deepEqual(cancelPress("3:1", a, "x"), { cancel: "3:1" });
+		assert.deepEqual(cancelPress("3:1", a, "j"), {});
+		assert.deepEqual(cancelPress("3:1", b, "x"), { armed: "3:2" });
+		assert.deepEqual(cancelPress(undefined, live("3:1", doneRun()), "x"), {});
+		assert.equal(viewerFooter(undefined), VIEWER_FOOTER);
+		assert.match(viewerFooter(a), /^x again: cancel scout · any other key keeps it$/);
 	});
 });
