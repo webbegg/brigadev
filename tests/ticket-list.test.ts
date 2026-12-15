@@ -44,6 +44,21 @@ describe("ticket list: parse", () => {
 		assert.deepEqual(ticketsLinkedTo(list, ["S2"]).map((t) => t.id), ["T1", "T2"]);
 	});
 
+	it("reads the status from the first ` — <status>` after done:, so a note naming a status stays the note (#130)", () => {
+		const list = parseTicketList("## Tasks\n- T1 [S1] inline: one deps: none done: `npm test` — done ab1a472 (was — blocked by #12)\n- T2 [S1] fix — done here deps: none done: `x` — pending\n- T3 [S1] t deps: none done: `echo a — done` — blocked — pending check\n- T4 [S1] — dropped (was — done)\n");
+		const got = list.tickets.map((t) => [t.id, t.status, t.note, t.done]);
+		assert.deepEqual(got, [
+			["T1", "done", "ab1a472 (was — blocked by #12)", "npm test"],
+			["T2", "pending", "", "x"],
+			["T3", "blocked", "— pending check", "echo a — done"],
+			["T4", "dropped", "(was — done)", undefined],
+		]);
+		assert.equal(list.tickets[1].title, "fix — done here");
+		// Rewriting the status keeps the body and drops the whole old note, statuses in it included.
+		const doc = "## Tasks\n- T1 [S1] inline: one deps: none done: `npm test` — blocked needs you (was — done)\n";
+		assert.equal(setTicketStatus(doc, "T1", "pending", ""), "## Tasks\n- T1 [S1] inline: one deps: none done: `npm test` — pending\n");
+	});
+
 	it("reads a ticket with no title (`- T10 [S12] — done ab1a472`)", () => {
 		const [ticket] = parseTicketList("## Tasks\n- T10 [S12] — done ab1a472\n").tickets;
 		assert.deepEqual([ticket.id, ticket.title, ticket.status, ticket.note], ["T10", "", "done", "ab1a472"]);
@@ -158,6 +173,12 @@ describe("ticket list: ownership while running", () => {
 		assert.deepEqual(specs, ["S2", "S3"]);
 		assert.deepEqual(ticketsLinkedTo(parseTicketList(edited), specs).map((t) => t.id), ["T2", "T3"]);
 		assert.deepEqual(changedSpecs(DOC, DOC.replace(/^- S1: .*\n/m, "")), ["S1"]);
+	});
+
+	it("specLines joins a spec's indented continuation lines, and stops at the next spec or an unindented line (#130)", () => {
+		const text = "## Specs\n- S1: a thing that\n  wraps. Check: `npm test`.\n- S2: b.\n  - Check: a nested item is a sub-point\n  more\n- S3: c.\nloose text\n  not S3's\n";
+		assert.deepEqual([...specLines(text)], [["S1", "- S1: a thing that wraps. Check: `npm test`."], ["S2", "- S2: b."], ["S3", "- S3: c."]]);
+		assert.deepEqual(changedSpecs(text, text.replace("  wraps.", "  wraps again.")), ["S1"]);
 	});
 
 	it("specLines reads qualified spec ids (`- S1 (assumption):`, `- S2 [D1]:`) and nothing without the colon", () => {

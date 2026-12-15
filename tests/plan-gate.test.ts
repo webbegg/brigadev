@@ -74,6 +74,13 @@ describe("readyGate (S1)", () => {
 		assert.equal(gate.ok, true, JSON.stringify(gate.checks));
 	});
 
+	it("reads a spec's Check: on an indented continuation line (#130)", () => {
+		const wrapped = failing(doc(["- S1: a thing that takes", "  two lines. Check: `npm test`.", SPECS[1]], TICKETS));
+		assert.equal(wrapped["specs checked"], undefined, JSON.stringify(wrapped));
+		// A line that is not indented ends the spec: its Check: is not S1's.
+		assert.deepEqual(failing(doc(["- S1: a thing.", "Check: `npm test`.", SPECS[1]], TICKETS))["specs checked"], ["S1 has no Check:"]);
+	});
+
 	it("names a spec without Check:", () => {
 		assert.deepEqual(failing(doc(["- S1: a thing.", SPECS[1]], TICKETS))["specs checked"], ["S1 has no Check:"]);
 	});
