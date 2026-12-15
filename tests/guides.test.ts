@@ -12,10 +12,15 @@ import type { Workflow } from "../lib/workflows.ts";
 
 /**
  * Stand-in for Pi's YAML frontmatter parser (#185): nested maps by indentation, flow lists `[a, "b"]`, block lists
- * `- a`, and quoted scalars, the YAML a guide's `when:` can take. Bad YAML throws, as Pi's parser does.
+ * `- a`, quoted scalars, and YAML's plain numbers, booleans and null (so a non-string item is not hidden as a string),
+ * the YAML a guide's `when:` can take. A flow map and bad YAML throw (Pi's parser reads a flow map; no guide uses one).
  */
 const scalar = (raw: string): unknown => {
-	const text = raw.trim();
+	const text = raw.replace(/\s+#.*$/, "").trim();
+	if (text.startsWith("{")) throw new Error(`flow map not supported by the stand-in: ${text}`);
+	if (text === "" || text === "null" || text === "~") return null;
+	if (text === "true" || text === "false") return text === "true";
+	if (/^-?\d+(\.\d+)?$/.test(text)) return Number(text);
 	if (/^".*"$/.test(text)) return JSON.parse(text);
 	if (/^'.*'$/.test(text)) return text.slice(1, -1);
 	if (text.startsWith("[")) {
@@ -100,6 +105,24 @@ describe("guide frontmatter", () => {
 		// A list that is not one of strings, or YAML that does not parse, names no workflow.
 		assert.equal(guideWorkflows("---\nwhen:\n  workflows: a\n---\n# x", parse), undefined);
 		assert.equal(guideWorkflows("---\nwhen:\n  workflows: [a\n---\n# x", parse), undefined);
+		assert.equal(guideWorkflows("---\nwhen:\n  workflows: [1, a]\n---\n# x", parse), undefined);
+		assert.equal(guideWorkflows("---\nwhen:\n  workflows: [true]\n---\n# x", parse), undefined);
+		assert.equal(guideWorkflows("---\nwhen:\n  workflows:\n---\n# x", parse), undefined);
+		assert.equal(guideWorkflows("---\nwhen:\n  workflows:\n    other: a\n---\n# x", parse), undefined);
+		assert.equal(guideWorkflows("---\nwhen:\n---\n# x", parse), undefined);
+		assert.equal(guideWorkflows("---\nwhen: bug-fix\n---\n# x", parse), undefined);
+		assert.equal(guideWorkflows("---\nwhen:\n  - workflows\n---\n# x", parse), undefined);
+		assert.deepEqual(guideWorkflows("---\nwhen:\n  workflows: []\n---\n# x", parse), []);
+		assert.deepEqual(guideWorkflows("---\nwhen:\n  workflows: [a, \" b \", \"\"]  # trailing\n---\n# x", parse), ["a", "b"]);
+		assert.deepEqual(guideWorkflows("---\r\nwhen:\r\n  workflows:\r\n    - a\r\n---\r\n# x", parse), ["a"]);
+	});
+
+	it("a parser that throws names no workflow and no guide", () => {
+		const throwing = () => {
+			throw new Error("bad YAML");
+		};
+		assert.equal(guideWorkflows("---\nwhen: x\n---\n", throwing), undefined);
+		assert.deepEqual(guidesFor("bug-fix", ASSETS_ROOT, throwing), []);
 	});
 });
 
