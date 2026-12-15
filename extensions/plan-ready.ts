@@ -110,13 +110,13 @@ async function reclassify(args: string, ctx: ExtensionContext): Promise<void> {
 	const out = reclassifyFinding(text, localDate(), id, to, reason);
 	if (typeof out !== "string") return ctx.ui.notify(cleanText(`${shown}: ${out.problem}; nothing written.`), "warning");
 	if (!ctx.hasUI) return ctx.ui.notify(`no UI: nothing reclassified. Run /brigadev:reclassify in an interactive session.`, "info");
-	const finding = reviewFindings(text).find((f) => f.id === id)!;
+	const finding = reviewFindings(text).find((f) => f.id.toLowerCase() === id.toLowerCase())!;
 	const body = cleanText(
-		`${finding.id} ${finding.severity} ${finding.location}: ${finding.problem} Impact: ${finding.impact} Fix: ${finding.correction}\nReason: ${reason.replace(/\s+/g, " ").trim()}\nThe Reviewed: counts move now, and the next review keeps your call.`,
+		`${finding.id} ${finding.severity} ${finding.location}: ${finding.problem} Impact: ${finding.impact} Fix: ${finding.correction}\nReason: ${reason.replace(/\s+/g, " ").trim()}\nThe Reviewed: counts move now. The next review sees your call and is asked to keep it.`,
 	);
 	let yes: boolean;
 	try {
-		yes = await ctx.ui.confirm(cleanText(`Reclassify ${id} from ${finding.severity} to ${to}?`), body);
+		yes = await ctx.ui.confirm(cleanText(`Reclassify ${finding.id} from ${finding.severity} to ${to}?`), body);
 	} catch (error) {
 		return ctx.ui.notify(cleanText(`Not reclassified: the confirm failed (${(error as Error).message}).`), "warning");
 	}
@@ -130,7 +130,7 @@ async function reclassify(args: string, ctx: ExtensionContext): Promise<void> {
 	if (now !== text) return ctx.ui.notify(`${shown} changed while you were reading it; nothing written. Run /brigadev:reclassify again.`, "warning");
 	writeFileAtomic(path, out);
 	const next = reviewState(out) === "clean" ? `No open P0–P2 findings: approve it with /brigadev:ready ${shown}.` : `Open P0–P2 findings remain: /brigadev:ready refuses it until they are corrected (and reviewed) or reclassified.`;
-	ctx.ui.notify(cleanText(`${id} is now ${to} in ${shown}. ${next}`), "info");
+	ctx.ui.notify(cleanText(`${finding.id} is now ${to} in ${shown}. ${next}`), "info");
 }
 
 export default function (pi: ExtensionAPI) {

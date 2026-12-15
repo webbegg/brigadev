@@ -127,7 +127,9 @@ export function reclassifiedCount(text: string): number {
 
 /**
  * The plan with finding `id` of its current review moved to `to` by the user (#131): the `Reviewed:` counts move with it (the reviewer's
- * date stays) and a Log line says who and why, for the next review and `/brigadev:ready`. Only /brigadev:reclassify calls it, so only the user
+ * date stays) and a Log line says who and why, for `/brigadev:ready` and the next review (whose task asks it to keep the call; a new review's
+ * findings are its own).
+ * Only /brigadev:reclassify calls it, so only the user
  * does: the guard blocks the agent from writing either line. The problem instead when it cannot apply.
  */
 export function reclassifyFinding(text: string, date: string, id: string, to: Severity, reason: string): string | { problem: string } {
@@ -135,14 +137,18 @@ export function reclassifyFinding(text: string, date: string, id: string, to: Se
 	const fingerprint = planFingerprint(text);
 	if (!review || review.fingerprint !== fingerprint) return { problem: "the plan has no review of this version: run the plan review first" };
 	const findings = reviewFindings(text);
-	const finding = findings.find((f) => f.id === id);
+	const finding = findings.find((f) => f.id.toLowerCase() === id.toLowerCase());
 	if (!finding) return { problem: `the current review has no finding ${id} (${findings.length ? `its findings: ${findings.map((f) => f.id).join(", ")}` : "it has none"})` };
-	if (finding.severity === to) return { problem: `${id} is already ${to}` };
+	if (finding.severity === to) return { problem: `${finding.id} is already ${to}` };
+	// The Log's findings and the receipt's counts must agree, or the move would write a count the review never had (#131 verify B2).
+	if (SEVERITIES.some((s) => findings.filter((f) => f.severity === s).length !== review.counts[s])) {
+		return { problem: `the review's Log lines do not match its Reviewed: line (${countsLine(review.counts)}): run the plan review again` };
+	}
 	const why = oneLine(reason);
 	if (why === "") return { problem: "say why: the reason goes in the Log, where the next review reads it" };
 	const counts = { ...review.counts, [finding.severity]: review.counts[finding.severity] - 1, [to]: review.counts[to] + 1 };
 	const out = setHeaderLine(text, REVIEWED_LINE, `Reviewed: ${fingerprint} (${review.date}) ${countsLine(counts)}`);
-	return appendLogLine(out, date, `plan review ${fingerprint} ${id} reclassified ${finding.severity} → ${to} by the user: ${why}`);
+	return appendLogLine(out, date, `plan review ${fingerprint} ${finding.id} reclassified ${finding.severity} → ${to} by the user: ${why}`);
 }
 
 /** How many of the plan's last recorded reviews, in a row, had open P0–P2 findings (a review with none ends the count). */

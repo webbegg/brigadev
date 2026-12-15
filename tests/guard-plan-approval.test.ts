@@ -86,6 +86,21 @@ describe("writesPlanApproval", () => {
 		assert.match(PLAN_APPROVAL_BLOCK, /plan review sha256:/);
 	});
 
+	it("a line hidden from the readers by a trailing space, NBSP, or \\r is a change; pi's fuzzy rewrite of the whole file is not (#131 verify B1)", () => {
+		const SUMMARY = "- L2 (2026-11-30): plan review sha256:0123456789abcdef: P0 0, P1 0, P2 1, P3 0";
+		const FINDING = "- L3 (2026-11-30): plan review sha256:0123456789abcdef F1 P2 S1: It’s vague — two readings… Impact: x. Fix: y.";
+		const before = `${DOC()}${SUMMARY}\n${FINDING}\n`;
+		// `\r\r\n` leaves a `\r` once CRLF is read as LF.
+		for (const tail of [" ", "\u00a0", "\r\r"]) {
+			assert.equal(writesPlanApproval("write", { content: before.replace(SUMMARY, SUMMARY + tail) }, before), true, JSON.stringify(tail));
+			assert.equal(writesPlanApproval("edit", { edits: [{ oldText: `${SUMMARY}\n`, newText: `${SUMMARY}${tail}\n` }] }, before), true, JSON.stringify(tail));
+		}
+		assert.equal(writesPlanApproval("write", { content: before.replace(/\n/g, "\r\n") }, before), false, "CRLF reads the same");
+		// No exact match for the curly quote: pi matches on the fuzzy text and writes the whole file in that form.
+		const fuzzy = `${DOC()}${SUMMARY}\n${FINDING}\n`.replace("Objective: x.", "Objective: it’s x.");
+		assert.equal(writesPlanApproval("edit", { edits: [{ oldText: "it's x.", newText: "it's y." }] }, fuzzy), false, "a fuzzy edit elsewhere");
+	});
+
 	it("an edit that cannot be replayed is blocked when it names a Reviewed: receipt, not for the word alone", () => {
 		const missing = { edits: [{ oldText: "NOT THERE", newText: "y" }] };
 		assert.equal(writesPlanApproval("edit", { edits: [{ oldText: "NOT THERE", newText: "Reviewed: sha256:0123456789abcdef (2026-11-30) P0 0, P1 0, P2 0, P3 0" }] }, DOC()), true);

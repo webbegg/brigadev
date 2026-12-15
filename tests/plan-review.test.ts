@@ -68,6 +68,15 @@ describe("reclassifyFinding: the user's call on a disputed finding (#131)", () =
 		assert.deepEqual(reclassifyFinding(edited, "2026-12-01", "F1", "P3", "why"), { problem: "the plan has no review of this version: run the plan review first" });
 	});
 
+	it("refuses when the Log's findings do not match the receipt's counts, so it never writes a count the review did not have (#131 verify B2)", () => {
+		const text = reviewed().replace(/P0 0, P1 0, P2 1, P3 1\n/, "P0 0, P1 0, P2 0, P3 2\n");
+		assert.deepEqual(reclassifyFinding(text, "2026-12-01", "F1", "P3", "why"), { problem: "the review's Log lines do not match its Reviewed: line (P0 0, P1 0, P2 0, P3 2): run the plan review again" });
+	});
+
+	it("takes the finding id in any case, and writes it as the review did", () => {
+		assert.match(reclassifyFinding(reviewed(), "2026-12-01", "f1", "P3", "why") as string, / F1 reclassified P2 → P3 by the user: why\n/);
+	});
+
 	it("a new review of the version starts over: earlier reclassifications are history, its findings are the reviewer's", () => {
 		const fp = planFingerprint(PLAN);
 		const again = recordPlanReview(reclassifyFinding(reviewed(), "2026-12-01", "F1", "P3", "fine") as string, "2026-12-02", fp, [F()]);

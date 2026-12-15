@@ -281,11 +281,14 @@ export function approvalOf(text: string): Approval | undefined {
 /** A review history line in `## Log`: written only by code, the plan review's and the user's reclassifications (#131). */
 export const REVIEW_LOG_LINE = /^- L\d+ \(\d{4}-\d{2}-\d{2}\): plan review sha256:/;
 
-/** The plan's review history: its `## Log` lines that the review readers read (`REVIEW_LOG_LINE`), in order, trailing spaces trimmed. */
+/**
+ * The plan's review history: its `## Log` lines that start like one (`REVIEW_LOG_LINE`), in order, as the review readers see them (CRLF read
+ * as LF, nothing trimmed: a trailing space or `\r` makes a reader skip a line, so it counts as a change).
+ */
 export function reviewHistory(text: string): string[] {
 	const lines = text.replace(/\r\n/g, "\n").split("\n");
 	const log = sectionRange(lines, "Log");
-	return log ? lines.slice(log.start, log.end).map((line) => line.trimEnd()).filter((line) => REVIEW_LOG_LINE.test(line)) : [];
+	return log ? lines.slice(log.start, log.end).filter((line) => REVIEW_LOG_LINE.test(line)) : [];
 }
 
 /** `current` when the receipt matches the plan as it is now, `stale` when the plan changed since, `missing` without one. */

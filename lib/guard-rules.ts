@@ -50,7 +50,7 @@ export const EVIDENCE_BLOCK =
 	"Blocked by brigadev guard: the evidence log is written only by the recorder, so a recorded test result cannot be forged. Read it if you need it; run the tests to add to it.";
 
 export const PLAN_APPROVAL_BLOCK =
-	"Blocked by brigadev guard: a plan's receipts and review history are written only by code. Only the user approves a plan, with /brigadev:ready (the Approved: line), only a brigadev-plan-review run records its Reviewed: line and its `plan review sha256:…` Log lines, and only the user reclassifies a finding, with /brigadev:reclassify. Leave those lines as they are: correct the plan and log your own lines, ask the user, or run the plan review.";
+	"Blocked by brigadev guard: a plan's receipts and review history are written only by code. Only the user approves a plan, with /brigadev:ready (the Approved: line), only a brigadev-plan-review run records its Reviewed: line and its `plan review sha256:…` Log lines, and only the user reclassifies a finding, with /brigadev:reclassify. Leave those lines as they are: correct the plan and log your own lines, ask the user, or run the plan review. If your edit did not touch them, its oldText may not match the file: read the file again.";
 export const PLAN_DOCS_BASH_BLOCK =
 	"Blocked by brigadev guard: feature documents are changed with edit or write, not through bash (a plan's Approved: and Reviewed: lines are written only by code).";
 
@@ -124,11 +124,21 @@ function replayEdits(current: string, edits: Edit[]): string | undefined {
 }
 
 /**
+ * True unless `after` has the review history of `before` exactly as the readers read it (a trailing space or `\r` hides a line from them),
+ * or as pi's fuzzy edit writes it whole (`fuzzyNormal`: `…` becomes `...`, a dash `-`), which changes no line's structure.
+ */
+function historyChanged(before: string, after: string): boolean {
+	const was = reviewHistory(before).join("\n");
+	const now = reviewHistory(after).join("\n");
+	return now !== was && now !== fuzzyNormal(was);
+}
+
+/**
  * True when `after` carries a header receipt (`Approved:` or `Reviewed:`) that `before` did not have as it is (new, or another fingerprint,
  * date, or count), or when its review history differs (#131): a `plan review sha256:` Log line added, changed, or removed.
  */
 function receiptChanged(before: string | undefined, after: string): boolean {
-	if (reviewHistory(before ?? "").join("\n") !== reviewHistory(after).join("\n")) return true;
+	if (historyChanged(before ?? "", after)) return true;
 	for (const read of [approvalOf, reviewOf] as Array<(text: string) => object | undefined>) {
 		const next = read(after);
 		if (!next) continue;
