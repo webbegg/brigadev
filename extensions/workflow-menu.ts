@@ -49,7 +49,7 @@ export default function (pi: ExtensionAPI) {
 		while (answers) {
 			let request: string;
 			try {
-				request = composeRequest(workflow, answers, facts, menuGuides(workflow, ASSETS_ROOT));
+				request = composeRequest(workflow, answers, facts, menuGuides(workflow, ASSETS_ROOT, (content) => parseFrontmatter<Record<string, unknown>>(content)));
 			} catch (error) {
 				return ctx.ui.notify(`brigadev: ${error instanceof Error ? error.message : String(error)}`, "error");
 			}

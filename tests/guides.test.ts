@@ -7,7 +7,59 @@ import { describe, it } from "node:test";
 import { GUIDE_FILES, guidesFor, guidesLine, guideWorkflows, menuGuides } from "../lib/guides.ts";
 import { ASSETS_ROOT } from "../lib/runtime.ts";
 import { composeRequest } from "../lib/workflow-run.ts";
+import type { FrontmatterParser } from "../lib/agents.ts";
 import type { Workflow } from "../lib/workflows.ts";
+
+/**
+ * Stand-in for Pi's YAML frontmatter parser (#185): nested maps by indentation, flow lists `[a, "b"]`, block lists
+ * `- a`, and quoted scalars, the YAML a guide's `when:` can take. Bad YAML throws, as Pi's parser does.
+ */
+const scalar = (raw: string): unknown => {
+	const text = raw.trim();
+	if (/^".*"$/.test(text)) return JSON.parse(text);
+	if (/^'.*'$/.test(text)) return text.slice(1, -1);
+	if (text.startsWith("[")) {
+		if (!text.endsWith("]")) throw new Error(`bad flow list: ${text}`);
+		const inner = text.slice(1, -1).trim();
+		return inner ? inner.split(",").map(scalar) : [];
+	}
+	return text;
+};
+const parse: FrontmatterParser = (content) => {
+	const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(content);
+	if (!match) return { frontmatter: {}, body: content };
+	const root: Record<string, unknown> = {};
+	const stack: Array<{ indent: number; node: Record<string, unknown> | unknown[] }> = [{ indent: -1, node: root }];
+	let pending: { indent: number; parent: Record<string, unknown>; key: string } | undefined;
+	for (const line of match[1].split(/\r?\n/)) {
+		if (!line.trim() || line.trim().startsWith("#")) continue;
+		const indent = line.length - line.trimStart().length;
+		const text = line.trim();
+		if (pending && indent > pending.indent) {
+			const node = text.startsWith("- ") ? [] : {};
+			pending.parent[pending.key] = node;
+			stack.push({ indent, node });
+		}
+		pending = undefined;
+		while (stack.length > 1 && indent < stack[stack.length - 1].indent) stack.pop();
+		const top = stack[stack.length - 1].node;
+		if (text.startsWith("- ")) {
+			if (!Array.isArray(top)) throw new Error(`list item outside a list: ${text}`);
+			top.push(scalar(text.slice(2)));
+			continue;
+		}
+		const at = text.indexOf(":");
+		if (at <= 0 || Array.isArray(top)) throw new Error(`bad line: ${text}`);
+		const key = text.slice(0, at).trim();
+		const rest = text.slice(at + 1).trim();
+		if (rest) top[key] = scalar(rest);
+		else {
+			top[key] = null;
+			pending = { indent, parent: top, key };
+		}
+	}
+	return { frontmatter: root, body: match[2] };
+};
 
 const read = (name: string) => readFileSync(join(ASSETS_ROOT, name), "utf8");
 const WORKFLOW_IDS = readdirSync(join(ASSETS_ROOT, "workflows")).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3));
@@ -15,16 +67,16 @@ const WORKFLOW_IDS = readdirSync(join(ASSETS_ROOT, "workflows")).filter((name) =
 describe("guide frontmatter", () => {
 	it("each guide names the workflows the plan settled", () => {
 		assert.deepEqual(GUIDE_FILES, ["diagnosis.md", "grill.md", "odd-tracking.md", "delegation.md"]);
-		assert.deepEqual(guideWorkflows(read("diagnosis.md")), ["bug-fix", "issue"]);
-		assert.deepEqual(guideWorkflows(read("grill.md")), ["feature", "ticket", "issue"]);
-		assert.deepEqual(guideWorkflows(read("odd-tracking.md")), ["feature", "ticket", "issue"]);
-		assert.deepEqual(guideWorkflows(read("delegation.md")), ["feature", "bug-fix", "refactor", "ticket", "issue"]);
+		assert.deepEqual(guideWorkflows(read("diagnosis.md"), parse), ["bug-fix", "issue"]);
+		assert.deepEqual(guideWorkflows(read("grill.md"), parse), ["feature", "ticket", "issue"]);
+		assert.deepEqual(guideWorkflows(read("odd-tracking.md"), parse), ["feature", "ticket", "issue"]);
+		assert.deepEqual(guideWorkflows(read("delegation.md"), parse), ["feature", "bug-fix", "refactor", "ticket", "issue"]);
 	});
 
 	it("names only workflows that exist", () => {
 		for (const guide of GUIDE_FILES) {
-			const ids = guideWorkflows(read(guide));
-			assert.ok(ids && ids.length > 0, `${guide}: its when.workflows list does not parse (use the one-line [a, b] form)`);
+			const ids = guideWorkflows(read(guide), parse);
+			assert.ok(ids && ids.length > 0, `${guide}: its when.workflows list does not parse`);
 			const unknown = ids.filter((id) => !WORKFLOW_IDS.includes(id));
 			assert.deepEqual(unknown, [], `${guide}: unknown workflow ids`);
 		}
@@ -36,22 +88,31 @@ describe("guide frontmatter", () => {
 	});
 
 	it("parses the flow list, and returns undefined without a when", () => {
-		assert.deepEqual(guideWorkflows("---\nwhen:\n  workflows: [a, b-c]\n---\n# x"), ["a", "b-c"]);
-		assert.equal(guideWorkflows("# no frontmatter"), undefined);
-		assert.equal(guideWorkflows("---\nname: x\n---\n# x"), undefined);
+		assert.deepEqual(guideWorkflows("---\nwhen:\n  workflows: [a, b-c]\n---\n# x", parse), ["a", "b-c"]);
+		assert.equal(guideWorkflows("# no frontmatter", parse), undefined);
+		assert.equal(guideWorkflows("---\nname: x\n---\n# x", parse), undefined);
+	});
+
+	it("reads any YAML form of the list through the frontmatter parser (#185)", () => {
+		assert.deepEqual(guideWorkflows("---\nwhen:\n  workflows:\n    - a\n    - b-c\n---\n# x", parse), ["a", "b-c"]);
+		assert.deepEqual(guideWorkflows('---\nwhen:\n  workflows: ["a", \'b\']\n---\n# x', parse), ["a", "b"]);
+		assert.deepEqual(guideWorkflows("---\nname: g\nwhen:\n  other: 1\n  workflows: [a]\n---\n# x", parse), ["a"]);
+		// A list that is not one of strings, or YAML that does not parse, names no workflow.
+		assert.equal(guideWorkflows("---\nwhen:\n  workflows: a\n---\n# x", parse), undefined);
+		assert.equal(guideWorkflows("---\nwhen:\n  workflows: [a\n---\n# x", parse), undefined);
 	});
 });
 
 describe("guidesFor and the composed request", () => {
 	it("lists each matching guide by its full path, in guide order", () => {
-		assert.deepEqual(guidesFor("bug-fix", ASSETS_ROOT), [join(ASSETS_ROOT, "diagnosis.md"), join(ASSETS_ROOT, "delegation.md")]);
-		assert.deepEqual(guidesFor("docs", ASSETS_ROOT), []);
-		assert.deepEqual(guidesFor("not-a-workflow", ASSETS_ROOT), []);
+		assert.deepEqual(guidesFor("bug-fix", ASSETS_ROOT, parse), [join(ASSETS_ROOT, "diagnosis.md"), join(ASSETS_ROOT, "delegation.md")]);
+		assert.deepEqual(guidesFor("docs", ASSETS_ROOT, parse), []);
+		assert.deepEqual(guidesFor("not-a-workflow", ASSETS_ROOT, parse), []);
 	});
 
 	it("the menu finds a package workflow's guides by its file name", () => {
 		const workflow: Workflow = { name: "Bug fix", description: "d", order: 1, questions: [], body: "b", source: "package", filePath: join(ASSETS_ROOT, "workflows", "bug-fix.md") };
-		assert.deepEqual(menuGuides(workflow, ASSETS_ROOT), [join(ASSETS_ROOT, "diagnosis.md"), join(ASSETS_ROOT, "delegation.md")]);
+		assert.deepEqual(menuGuides(workflow, ASSETS_ROOT, parse), [join(ASSETS_ROOT, "diagnosis.md"), join(ASSETS_ROOT, "delegation.md")]);
 	});
 
 	it("the request ends with one line naming the guides, and has none without guides", () => {
