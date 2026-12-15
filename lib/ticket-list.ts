@@ -36,7 +36,8 @@ export interface TicketList {
 }
 
 const TICKET_LINE = /^- (T\d+[A-Za-z0-9.]*) \[([^\]]*)\]\s*(.*)$/;
-const STATUS_TAIL = new RegExp(`^(.*) — (${TICKET_STATUSES.join("|")})(?:(?=[\\s;:,.(])(.*))?$`);
+// ` — <status>`, then the end or a separator before the note.
+const STATUS_AT = new RegExp(` — (${TICKET_STATUSES.join("|")})(?=[\\s;:,.(]|$)`, "g");
 // A spec line, with optional qualifiers before its colon: `- S1:`, `- S1 (assumption):`, `- S2 [D1]:`.
 const SPEC_LINE = /^- (S\d+[a-z]?)(?:\s+(?:\([^)]*\)|\[[^\]]*\]))*:/;
 
@@ -70,11 +71,32 @@ export function expectFailInner(done: string): string | undefined {
 	return match ? match[1].trim() : undefined;
 }
 
+/**
+ * Where the status may start: after the `done:` value, past its closing backtick when it is a command; undefined without
+ * `done:`. The first ` done: ` on the line, not the last: the runner's notes after the status may say `done:` too.
+ */
+function statusSearchStart(text: string): number | undefined {
+	const doneAt = text.indexOf(" done: ");
+	if (doneAt === -1) return undefined;
+	const from = doneAt + " done: ".length;
+	const close = text[from] === "`" ? text.indexOf("`", from + 1) : -1;
+	return close === -1 ? from : close + 1;
+}
+
+/**
+ * Splits `<body> — <status> <note>`. The status is the first ` — <known status>` after the `done:` part (#130), so a
+ * title before it or a note after it may name a status (`— done ab1a472 (was — blocked by #12)`). A line without
+ * `done:` keeps the reading it always had, the last one: a title and a note cannot be told apart there.
+ */
 function splitStatus(rest: string): { body: string; status?: TicketStatus; note: string } {
 	// A leading space lets a title-less line (`- T10 [S12] — done x`) match the ` — ` separator too.
-	const match = STATUS_TAIL.exec(` ${rest}`);
+	const text = ` ${rest}`;
+	const start = statusSearchStart(text);
+	const found = [...text.matchAll(STATUS_AT)];
+	const match = start === undefined ? found.at(-1) : (found.find((m) => m.index >= start) ?? found.at(-1));
 	if (!match) return { body: rest.trim(), note: "" };
-	return { body: match[1].trim(), status: match[2] as TicketStatus, note: (match[3] ?? "").replace(/^[;:,.]?\s*/, "").trim() };
+	const note = text.slice(match.index + match[0].length);
+	return { body: text.slice(0, match.index).trim(), status: match[1] as TicketStatus, note: note.replace(/^[;:,.]?\s*/, "").trim() };
 }
 
 /** A ticket line without its ` — <status> <note>` tail: the part the plan fixes and the runner never writes. Undefined for a non-ticket line. */
@@ -222,7 +244,12 @@ export function specLines(markdown: string): Map<string, string> {
 	if (!range) return specs;
 	for (let i = range.start; i < range.end; i += 1) {
 		const id = SPEC_LINE.exec(lines[i])?.[1];
-		if (id) specs.set(id, lines[i]);
+		if (!id) continue;
+		// Indented, non-blank lines that follow continue the spec (#130): its Check: or decisions may wrap there. A nested
+		// list item (`  - Check: ...`) is not a continuation: it is a sub-point, and the gate wants Check: in the spec itself.
+		let text = lines[i];
+		while (i + 1 < range.end && /^\s+\S/.test(lines[i + 1]) && !/^\s+(?:[-*+]|\d+[.)])\s/.test(lines[i + 1])) text += ` ${lines[++i].trim()}`;
+		specs.set(id, text);
 	}
 	return specs;
 }
