@@ -21,6 +21,8 @@
 
 ### Fixed
 
+- **The runner keeps the acceptance locks on a fresh start.** An acceptance ticket's Log line names every locked file (not five), and a new loop reads the locks back from the doc (or from the ticket's done commit, for an older line), so a worker in a new run cannot edit the acceptance tests freely (#129).
+- **A new runner loop runs the plan approval `start` checked.** A plan approved again between `start`'s check and the loop's first pick parks the loop until `resume`, which runs the version approved now (#129).
 - **A ticket's status is the first ` — <status>` after its `done:`.** A note that names a status (`— done ab1a472 (was — blocked by #12)`) no longer moves the split, so the runner's notes keep the plan's fingerprint and rewriting the status keeps the ticket's body. A line without `done:` reads as before (#130).
 - **A spec's indented continuation lines are part of it.** The ready gate finds a `Check:` that wraps onto the next indented line, and the traceability table and changed-spec detection read the whole spec. A nested list item (`  - Check: ...`) still does not count (#130).
 

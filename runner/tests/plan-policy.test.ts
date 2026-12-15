@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { approvePlan } from "../../lib/plan-gate.ts";
-import { answerDecision } from "../src/control.ts";
+import { answerDecision, resumeLoop } from "../src/control.ts";
 import { MAX_LOCKED_FILES } from "../src/integrity.ts";
 import { parseTicketList } from "../../lib/ticket-list.ts";
 import { askUser, bash, commitFile, docText, fakeClock, git, isolateEnv, makeWorker, makeWorkspace, openFixtureRunner, readDoc, type FixtureRunner, type Isolation, type Step, type Workspace } from "./fixture.ts";
@@ -80,6 +80,59 @@ describe("locked acceptance tests (S10)", () => {
 		assert.equal(statuses().T2, "in_progress");
 		assert.match(worker.prompts[0].system, /## Acceptance tests only/, "the acceptance worker is told its files are locked");
 		assert.match(worker.prompts[1].system, /## Locked acceptance tests\n[^\n]*\n- accept\.test\.txt/, "a later worker is told which files are locked");
+	});
+
+	// #129: a fresh start (no store from the run that locked them) still holds the locks, read back from the doc.
+	const committedAcceptance = () => {
+		writeFileSync(`${ws.repo}/accept.test.txt`, "assert impl\n");
+		git(ws.repo, "add", "-A");
+		git(ws.repo, "commit", "-q", "-m", "acceptance tests");
+		return git(ws.repo, "rev-parse", "--short=7", "HEAD").trim();
+	};
+	const doneAccept = (sha: string) => ACCEPT.replace("— pending", `— done ${sha} reproduced (test -f impl.txt failed as expected); locked 1 file`);
+
+	it("a fresh start reads the locks back from the acceptance ticket's Log line (#129)", async () => {
+		const sha = committedAcceptance();
+		const text = docText([doneAccept(sha), IMPL]).replace("- L1 (2026-11-20): start", `- L1 (2026-11-20): start\n- L2 (2026-11-21): T1 done ${sha} reproduced (test -f impl.txt failed as expected); locked: accept.test.txt`);
+		writeFileSync(ws.docPath, approvePlan(text, "2026-12-01"));
+		const worker = makeWorker({ T2: [bash("echo weakened > accept.test.txt"), ...commitFile("impl.txt")] });
+		runner = await openFixtureRunner(ws, worker);
+		const paused = (await runner.settle(await runner.start(ws.docPath))) as { paused?: string };
+		assert.match(paused.paused ?? JSON.stringify(paused), /the worker changed locked acceptance test accept\.test\.txt/);
+		assert.match(worker.prompts[0].system, /## Locked acceptance tests\n[^\n]*\n- accept\.test\.txt/, "the worker is told which files are locked");
+	});
+
+	it("without a whole Log line, a fresh start locks the files of the acceptance ticket's done commit (#129)", async () => {
+		const sha = committedAcceptance();
+		writeFileSync(ws.docPath, approvePlan(docText([doneAccept(sha), IMPL]), "2026-12-01"));
+		const worker = makeWorker({ T2: [bash("echo weakened > accept.test.txt"), ...commitFile("impl.txt")] });
+		runner = await openFixtureRunner(ws, worker);
+		const paused = (await runner.settle(await runner.start(ws.docPath))) as { paused?: string };
+		assert.match(paused.paused ?? JSON.stringify(paused), /the worker changed locked acceptance test accept\.test\.txt/);
+	});
+
+	it("a fresh start that cannot read the locks parks instead of running without them; resume reads the fixed Log line (#129 review R4-001)", async () => {
+		committedAcceptance();
+		// A commit git does not have: no Log line lists the files, and the fallback cannot read them.
+		writeFileSync(ws.docPath, approvePlan(docText([doneAccept("deadbee"), IMPL]), "2026-12-01"));
+		const worker = makeWorker({ T2: [bash("echo weakened > accept.test.txt"), ...commitFile("impl.txt")] });
+		runner = await openFixtureRunner(ws, worker);
+		const id = await runner.start(ws.docPath);
+		const paused = (await runner.settle(id)) as { paused?: string };
+		assert.match(paused.paused ?? JSON.stringify(paused), /^cannot read the locked files of acceptance ticket T1: .*commit deadbee\. Add `; locked: <files>` to its `T1 done deadbee` Log line, then resume$/);
+		assert.deepEqual(worker.prompts, [], "no worker ran without the locks");
+		writeFileSync(ws.docPath, readDoc(ws).replace("- L1 (2026-11-20): start", "- L1 (2026-11-20): start\n- L2 (2026-11-21): T1 done deadbee reproduced (test -f impl.txt failed as expected); locked: accept.test.txt"));
+		assert.deepEqual((await resumeLoop(runner, ws.docPath)).result, "delivered");
+		const after = (await runner.settle(id)) as { paused?: string };
+		assert.match(after.paused ?? JSON.stringify(after), /the worker changed locked acceptance test accept\.test\.txt/);
+	});
+
+	it("the Log line names every locked file, past five (#129)", async () => {
+		writeFileSync(ws.docPath, approvePlan(docText([ACCEPT, IMPL]), "2026-12-01"));
+		const worker = makeWorker({ T1: [bash("for i in 1 2 3 4 5 6 7; do echo t > a$i.test.txt; done"), bash("git add -A && git commit -q -m tests")], T2: commitFile("impl.txt") });
+		runner = await openFixtureRunner(ws, worker);
+		await runner.settle(await runner.start(ws.docPath));
+		assert.ok(logLines().some((line) => /T1 done .*; locked: a1\.test\.txt, a2\.test\.txt, a3\.test\.txt, a4\.test\.txt, a5\.test\.txt, a6\.test\.txt, a7\.test\.txt$/.test(line)), logLines().join("\n"));
 	});
 
 	it("a change left in the worktree only (the commit leaves the file alone) counts too", async () => {

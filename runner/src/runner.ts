@@ -129,7 +129,8 @@ export interface Runner {
 	 * Start the loop for a doc. Idempotent per doc path: a second call returns the same task, also after a restart. Enables scheduling. `cap` is the loop's dollar cost cap
 	 * (a positive number; default $5): stored durably with the loop, kept by a start without it, changed by a start with it (read by the next boundary: not by a conversation already running).
 	 */
-	start(docPath: string, options?: { maxAttempts?: number; pr?: boolean; cap?: number }): Promise<TaskId<LoopResult>>;
+	/** `approved` (#129): the approval fingerprint the caller checked; a new loop's first pick runs only that version. An existing loop keeps its input. */
+	start(docPath: string, options?: { maxAttempts?: number; pr?: boolean; cap?: number; approved?: string }): Promise<TaskId<LoopResult>>;
 	/** The loop already started for a doc, or undefined. Starts nothing. */
 	find(docPath: string): Promise<TaskId<LoopResult> | undefined>;
 	/** Wait for the loop's outcome. Enables scheduling, so after a reopen this also resumes interrupted work. Does not return for a loop that sleeps: see `settle`. */
@@ -244,7 +245,7 @@ export async function openRunner(options: RunnerOptions): Promise<Runner> {
 		async start(docPath, startOptions = {}) {
 			const path = resolve(docPath);
 			if (startOptions.cap !== undefined && !validCap(startOptions.cap)) throw new RangeError("the cost cap must be a positive number of dollars");
-			const input: LoopInput = { docPath: path, cwd, ...(startOptions.maxAttempts === undefined ? {} : { maxAttempts: startOptions.maxAttempts }), ...(startOptions.pr ? { pr: true } : {}) };
+			const input: LoopInput = { docPath: path, cwd, ...(startOptions.maxAttempts === undefined ? {} : { maxAttempts: startOptions.maxAttempts }), ...(startOptions.pr ? { pr: true } : {}), ...(startOptions.approved === undefined ? {} : { approved: startOptions.approved }) };
 			// B5/R3-002: a loop that exists keeps the input it was started with. Starting it again with the PR loop switched, or from another worktree, would
 			// silently do something else than what the user asked for (push and open a PR after `--no-pr`; run the guard in a checkout the commits are not in).
 			const existing = await runner.find(path);

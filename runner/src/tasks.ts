@@ -32,6 +32,7 @@ import { createPrTask, type PrOptions, type PrResult } from "./pr.ts";
 import { DEFAULT_DONE_TIMEOUT_MINUTES, runShell } from "./shell.ts";
 import { ANSWER, answerCommand, DECISION_DEADLINE_MS, decisionKey, PAUSE, pauseKey, RESUME, resumeKey } from "./signals.ts";
 import { tailOf } from "./tail.ts";
+import { acceptanceLocksInDoc, lockListText } from "./locks.ts";
 import { loadWorker, workerInput, workerInstructions, type TicketBrief, type Worker } from "./worker.ts";
 
 export { answerCommand, tailOf };
@@ -320,7 +321,8 @@ function createTicketTask(deps: TicketDeps, worker: Worker, extraTools: readonly
 // brigadev.ticket-loop
 
 /** `pr`: when no ticket is left to run, launch the PR loop (final check, verify, push, PR, CI, merge approval, merge). Default false: the loop ends `done`. */
-export type LoopInput = { docPath: string; cwd: string; maxAttempts?: number; pr?: boolean };
+/** `approved` (#129): the approval fingerprint `start` checked; the loop's first pick runs only that version (absent: as before, the approval read then). */
+export type LoopInput = { docPath: string; cwd: string; maxAttempts?: number; pr?: boolean; approved?: string };
 
 /** Runner-owned ticket lines as the runner last wrote them (S8). */
 type Owned = Record<string, string>;
@@ -381,8 +383,6 @@ const pendingOf = (pending: Record<string, string[]> | undefined) => (pending &&
 const planOf = (state: { approved?: string; locked?: string[]; pendingLocks?: Record<string, string[]> }) => ({ ...approvedOf(state), ...lockedOf(state), ...pendingOf(state.pendingLocks) });
 const union = (...lists: Array<readonly string[] | undefined>) => [...new Set(lists.flatMap((list) => list ?? []))].sort();
 
-/** A list of paths for one Log line: the first five, then a count. */
-const lockList = (paths: readonly string[]) => paths.slice(0, 5).map((path) => oneLine(path)).join(", ") + (paths.length > 5 ? ` (+${paths.length - 5} more)` : "");
 
 /**
  * The plan policy a worker runs under (plan-first S10): the `(allow)` commands, only when the loop started on an approved plan and the text read now is
@@ -435,7 +435,26 @@ function writeBack(docPath: string, carry: Pick<Carry, "owned" | "baseline">, ch
 	return { text: next, owned, baseline: next };
 }
 
-function createLoopTask(ticketTask: TicketTask, prTask: ReturnType<typeof createPrTask>, meter: CostMeter) {
+/**
+ * The locks a fresh loop starts with (#129): every done acceptance ticket's files, from its Log lines, else from its done commit. A loop's own
+ * state holds them once it has run; only its first pick reads them from the doc. The reason instead when they cannot be read whole (git cannot
+ * list the commit) or are more than a ticket may lock: the loop parks rather than run without them.
+ */
+async function docLocks(text: string, cwd: string, exec: ExecFn): Promise<{ locked: string[] } | { problem: string }> {
+	const locked = new Set<string>();
+	for (const entry of acceptanceLocksInDoc(text)) {
+		const commit = entry.paths === undefined ? await changedFiles(exec, cwd, `${entry.sha}^`, entry.sha) : [];
+		if (commit === undefined) {
+			return { problem: `cannot read the locked files of acceptance ticket ${entry.ticketId}: its Log line does not list them all and git cannot read its commit ${entry.sha}. Add \`; locked: <files>\` to its \`${entry.ticketId} done ${entry.sha}\` Log line, then resume` };
+		}
+		const paths = [...(entry.paths ?? entry.earlier ?? []), ...commit];
+		if (paths.length > MAX_LOCKED_FILES) return { problem: `acceptance ticket ${entry.ticketId} would lock ${paths.length} files, more than ${MAX_LOCKED_FILES}: name only its tests in its Log line (\`; locked: <files>\`), then resume` };
+		for (const path of paths) locked.add(path);
+	}
+	return { locked: [...locked].sort() };
+}
+
+function createLoopTask(ticketTask: TicketTask, prTask: ReturnType<typeof createPrTask>, meter: CostMeter, exec: ExecFn) {
 	return defineTask<LoopInput, LoopState, LoopResult>({
 		name: LOOP_TASK,
 		version: 1,
@@ -455,14 +474,28 @@ function createLoopTask(ticketTask: TicketTask, prTask: ReturnType<typeof create
 				} catch (error) {
 					return fail(`cannot read ${task.input.docPath}: ${(error as Error).message}`);
 				}
+				let firstLocks: { locked?: string[] } = {};
 				if (state.first) {
 					const errors = validateDoc(text);
 					if (errors.length > 0) return fail(errors.join("\n"), errors);
+					// #129: the acceptance locks of tickets finished in an earlier run, which this loop's state does not have.
+					if (!state.locked?.length) {
+						const rebuilt = await docLocks(text, task.input.cwd, exec);
+						// Parked on its first pick: `resume` reads the doc again, so a Log line the person fixed is read.
+						if ("problem" in rebuilt) return pause(runtime, context, "plan", rebuilt.problem, state);
+						firstLocks = lockedOf(rebuilt);
+					}
 				}
 				// S4: a loop that started on an approved plan runs only the plan as approved. Checked before the write-back, so an edited spec reopens
 				// its tickets after the new approval, not before. A re-approval moves the fingerprint on.
 				const approval = state.first ? (approvalState(text) === "current" ? approvalOf(text)?.fingerprint : undefined) : state.approved;
-				let carry: Carry = { owned: state.owned, baseline: state.first ? text : state.baseline, failed: state.failed, decisions: state.decisions, rounds: state.rounds, answers: state.answers, epoch: state.epoch, ...approvedOf({ approved: approval }), ...lockedOf(state), ...pendingOf(state.pendingLocks) };
+				let carry: Carry = { owned: state.owned, baseline: state.first ? text : state.baseline, failed: state.failed, decisions: state.decisions, rounds: state.rounds, answers: state.answers, epoch: state.epoch, ...approvedOf({ approved: approval }), ...lockedOf(state), ...firstLocks, ...pendingOf(state.pendingLocks) };
+				// #129: the first pick runs only the version `start` checked. Approved again in between: a person says, by resuming, that the version
+				// approved now is the one to run (the check below then moves the fingerprint on, as for a re-approval while running).
+				if (state.first && task.input.approved !== undefined && approval !== task.input.approved) {
+					const reason = `the plan's approval changed after start checked it (checked ${task.input.approved.replace(/^sha256:/, "")}, now ${(approval ?? "none").replace(/^sha256:/, "")}): resume to run the version approved now`;
+					return pause(runtime, context, "plan", reason, { phase: "pick", first: false, ...carry, approved: task.input.approved });
+				}
 				if (carry.approved) {
 					const now = approvalState(text);
 					if (now !== "current") return pause(runtime, context, "plan", `plan changed since its approval (${now}): approve it again with /brigadev:ready, then resume`, { phase: "pick", first: false, ...carry });
@@ -664,7 +697,8 @@ function createLoopTask(ticketTask: TicketTask, prTask: ReturnType<typeof create
 					// An acceptance ticket's files (this run's and earlier runs') are locked from now on (plan-first S10); its Log line names them.
 					const locks = succeeded ? ticketFiles : [];
 					if (locks.length > 0) newLocks = union(state.locked, locks);
-					const lockText = locks.length > 0 ? `; locked: ${lockList(locks)}` : "";
+					// Every file, so a fresh start can read the locks back from the doc (#129).
+					const lockText = locks.length > 0 ? `; locked: ${lockListText(locks)}` : "";
 					change = { id: state.ticketId, status: "done", note: `${sha} ${proof}${locks.length > 0 ? `; locked ${locks.length} file${locks.length === 1 ? "" : "s"}` : ""}`, log: `${state.ticketId} done ${sha} ${proof}${lockText}`, own: true };
 				} else {
 					const reason = outcome.status === "failed" ? outcome.error.message : `ticket run ${outcome.status}${"reason" in outcome && outcome.reason ? `: ${outcome.reason}` : ""}`;
@@ -743,7 +777,8 @@ export interface Tasks {
 export function createTasks(deps: TicketDeps = defaultDeps, worker: Worker = loadWorker(), extraTools: readonly ToolRegistration[] = [], prOptions: PrOptions = {}, shell: ShellContext = {}): Tasks {
 	// The integrity snapshot asks the remote with the runner's real environment: the PR loop's git seam (a test's fake gh passes git through).
 	const meter = new CostMeter();
-	const ticket = createTicketTask(deps, worker, extraTools, shell, prOptions.deps ? asExec(prOptions.deps.exec) : nodeExec, meter, maxTurnsOf(prOptions.settings));
+	const exec = prOptions.deps ? asExec(prOptions.deps.exec) : nodeExec;
+	const ticket = createTicketTask(deps, worker, extraTools, shell, exec, meter, maxTurnsOf(prOptions.settings));
 	const pr = createPrTask(ticket, { ...prOptions, meter });
-	return { loop: createLoopTask(ticket, pr, meter), ticket, pr, meter };
+	return { loop: createLoopTask(ticket, pr, meter, exec), ticket, pr, meter };
 }

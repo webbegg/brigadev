@@ -19,6 +19,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { onFeatureBranch, readBranchFacts } from "../../lib/commit-branch.ts";
 import { canonicalPath } from "../../lib/paths.ts";
+import { approvalOf, approvalState } from "../../lib/plan-gate.ts";
 import { repoDocsDir, repoName } from "../../lib/repo-docs.ts";
 import { hardenGitEnv } from "./contain.ts";
 import { dollars } from "./cost.ts";
@@ -185,11 +186,17 @@ export async function worktreeRefusal(cwd: string): Promise<string | undefined> 
 /** 0 only for a loop that ended done or merged; stalled, a failed PR loop, a failed or aborted loop are 1. */
 export const exitCodeOf = (outcome: Awaited<ReturnType<Runner["wait"]>>): number => (outcome.status === "completed" && (outcome.result.status === "done" || outcome.result.status === "merged") ? 0 : 1);
 
+/** The current approval's fingerprint `start` checked, as a `start` option (#129); nothing for a plan without a current approval. */
+export const approvedFingerprint = (text: string): { approved?: string } => {
+	const fingerprint = approvalState(text) === "current" ? approvalOf(text)?.fingerprint : undefined;
+	return fingerprint === undefined ? {} : { approved: fingerprint };
+};
+
 /** `runner.start`, and with `--cap` a line on stdout saying what the loop's cap is now (and what it was, when this changed an existing loop's). */
-async function startWithCap(runner: Runner, docPath: string, io: Io, options: { pr: boolean; cap?: number }): Promise<Awaited<ReturnType<Runner["start"]>>> {
+async function startWithCap(runner: Runner, docPath: string, io: Io, options: { pr: boolean; cap?: number; approved?: string }): Promise<Awaited<ReturnType<Runner["start"]>>> {
 	const existing = options.cap === undefined ? undefined : await runner.find(docPath);
 	const before = existing === undefined ? undefined : (await runner.status(existing)).cost;
-	const id = await runner.start(docPath, { pr: options.pr, ...(options.cap === undefined ? {} : { cap: options.cap }) });
+	const id = await runner.start(docPath, { pr: options.pr, ...(options.cap === undefined ? {} : { cap: options.cap }), ...(options.approved === undefined ? {} : { approved: options.approved }) });
 	if (options.cap !== undefined) {
 		const now = (await runner.status(id)).cost;
 		io.out(before && now && before.cap !== now.cap ? `cost cap changed: ${dollars(before.cap)} → ${dollars(now.cap)} (spent ${dollars(now.spent)})` : `cost cap: ${dollars(options.cap)}${before ? ` (unchanged; spent ${dollars(before.spent)})` : ""}`);
@@ -201,10 +208,10 @@ async function startWithCap(runner: Runner, docPath: string, io: Io, options: { 
  * Run the loop for a doc until it ends or parks. Parked (asleep on a decision or a pause, nothing runnable): print where it waits and how to
  * answer, and return 1; the loop continues from storage the next time `start` runs.
  */
-export async function startLoop(runner: Runner, docPath: string, io: Io, options: { pr?: boolean; cap?: number } = {}): Promise<number> {
+export async function startLoop(runner: Runner, docPath: string, io: Io, options: { pr?: boolean; cap?: number; approved?: string } = {}): Promise<number> {
 	let id: Awaited<ReturnType<Runner["start"]>>;
 	try {
-		id = await startWithCap(runner, docPath, io, { pr: options.pr === true, cap: options.cap });
+		id = await startWithCap(runner, docPath, io, { pr: options.pr === true, cap: options.cap, ...(options.approved === undefined ? {} : { approved: options.approved }) });
 	} catch (error) {
 		// B5: the loop exists with other options; nothing was started.
 		if (!(error instanceof LoopStartedDifferently)) throw error;
@@ -408,7 +415,8 @@ export async function main(args: string[], env: Env = process.env, io: Io = { ou
 			onReport: (report) => io.err(`report: ${report.kind}: ${(report.error as Error | undefined)?.message ?? ""}`),
 		});
 		try {
-			return await startLoop(runner, docPath, io, { pr: !noPr, ...(parsed.cap === undefined ? {} : { cap: parsed.cap }) });
+			// #129: the approval checked above is the one the loop runs.
+			return await startLoop(runner, docPath, io, { pr: !noPr, ...(parsed.cap === undefined ? {} : { cap: parsed.cap }), ...approvedFingerprint(text) });
 		} finally {
 			await runner.close();
 		}
