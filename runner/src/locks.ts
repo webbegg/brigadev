@@ -50,11 +50,23 @@ export function parseLockList(text: string): string[] | undefined {
 	return paths;
 }
 
-export type DocLocks = { ticketId: string; sha: string; paths: string[] | undefined };
+/** `earlier`: with `paths` undefined, what the ticket's other whole done lines locked (the caller adds the commit's files to them). */
+export type DocLocks = { ticketId: string; sha: string; paths: string[] | undefined; earlier?: string[] };
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** What a runner-written done line locked: `[]` for none, undefined for a truncated list. */
+function lockedBy(line: string): string[] | undefined {
+	// The proof before the list ends with `)`: `reproduced (<cmd> failed as expected)` or `(<cmd> passed)`; <cmd> is the plan's.
+	const at = line.indexOf("); locked: ");
+	return at === -1 ? [] : parseLockList(line.slice(at + "); locked: ".length).trimEnd());
+}
 
 /**
- * For each done acceptance ticket whose note starts with its commit, the files its last done Log line for that commit locked: `[]` when that
- * line locks none, undefined when there is no such line or its list is truncated (the caller asks git for the commit's files).
+ * For each done acceptance ticket whose note starts with its commit: every file its done Log lines locked (a ticket reopened and done again
+ * keeps what it locked before, as a running loop does). `paths` is undefined when no whole line names the current commit (none, or one
+ * truncated by an older runner): the caller adds the commit's files. Only a line the runner wrote counts: one that starts
+ * `- L<n> (<date>): <ID> done <sha> `. Text a worker can put into the Log (a question, an output tail) comes later on its line (#129 review).
  */
 export function acceptanceLocksInDoc(text: string): DocLocks[] {
 	const lines = text.split("\n");
@@ -65,15 +77,17 @@ export function acceptanceLocksInDoc(text: string): DocLocks[] {
 		if (ticket.status !== "done" || !isAcceptance(ticket)) continue;
 		const sha = /^[0-9a-f]{7,40}\b/.exec(ticket.note)?.[0];
 		if (!sha) continue;
-		const prefix = `: ${ticket.id} done ${sha} `;
-		const line = log.findLast((entry) => /^- L\d+ \(/.test(entry) && entry.includes(prefix));
-		if (line === undefined) {
-			locks.push({ ticketId: ticket.id, sha, paths: undefined });
-			continue;
+		const done = new RegExp(`^- L\\d+ \\(\\d{4}-\\d{2}-\\d{2}\\): ${escape(ticket.id)} done ([0-9a-f]{7,40}) `);
+		const paths = new Set<string>();
+		let current = false;
+		for (const entry of log) {
+			const match = done.exec(entry);
+			if (!match) continue;
+			const locked = lockedBy(entry);
+			for (const path of locked ?? []) paths.add(path);
+			if (match[1] === sha) current = locked !== undefined;
 		}
-		// The proof before the list ends with `)`: `reproduced (<cmd> failed as expected)` or `(<cmd> passed)`.
-		const at = line.indexOf("); locked: ");
-		locks.push({ ticketId: ticket.id, sha, paths: at === -1 ? [] : parseLockList(line.slice(at + "); locked: ".length).trimEnd()) });
+		locks.push({ ticketId: ticket.id, sha, paths: current ? [...paths] : undefined, ...(current || paths.size === 0 ? {} : { earlier: [...paths] }) });
 	}
 	return locks;
 }

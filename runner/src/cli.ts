@@ -187,7 +187,7 @@ export async function worktreeRefusal(cwd: string): Promise<string | undefined> 
 export const exitCodeOf = (outcome: Awaited<ReturnType<Runner["wait"]>>): number => (outcome.status === "completed" && (outcome.result.status === "done" || outcome.result.status === "merged") ? 0 : 1);
 
 /** The current approval's fingerprint `start` checked, as a `start` option (#129); nothing for a plan without a current approval. */
-const approvedFingerprint = (text: string): { approved?: string } => {
+export const approvedFingerprint = (text: string): { approved?: string } => {
 	const fingerprint = approvalState(text) === "current" ? approvalOf(text)?.fingerprint : undefined;
 	return fingerprint === undefined ? {} : { approved: fingerprint };
 };

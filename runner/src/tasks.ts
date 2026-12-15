@@ -383,7 +383,6 @@ const pendingOf = (pending: Record<string, string[]> | undefined) => (pending &&
 const planOf = (state: { approved?: string; locked?: string[]; pendingLocks?: Record<string, string[]> }) => ({ ...approvedOf(state), ...lockedOf(state), ...pendingOf(state.pendingLocks) });
 const union = (...lists: Array<readonly string[] | undefined>) => [...new Set(lists.flatMap((list) => list ?? []))].sort();
 
-/** A list of paths for one Log line: the first five, then a count. */
 
 /**
  * The plan policy a worker runs under (plan-first S10): the `(allow)` commands, only when the loop started on an approved plan and the text read now is
@@ -437,14 +436,19 @@ function writeBack(docPath: string, carry: Pick<Carry, "owned" | "baseline">, ch
 }
 
 /**
- * The locks a fresh loop starts with (#129): every done acceptance ticket's files, from its Log line, else from its done commit. A loop's own
- * state holds them once it has run; only its first pick reads them from the doc. Undefined with the reason when git cannot list a commit.
+ * The locks a fresh loop starts with (#129): every done acceptance ticket's files, from its Log lines, else from its done commit. A loop's own
+ * state holds them once it has run; only its first pick reads them from the doc. The reason instead when they cannot be read whole (git cannot
+ * list the commit) or are more than a ticket may lock: the loop parks rather than run without them.
  */
-async function docLocks(text: string, cwd: string, exec: ExecFn): Promise<{ locked: string[] } | { error: string }> {
+async function docLocks(text: string, cwd: string, exec: ExecFn): Promise<{ locked: string[] } | { problem: string }> {
 	const locked = new Set<string>();
 	for (const entry of acceptanceLocksInDoc(text)) {
-		const paths = entry.paths ?? (await changedFiles(exec, cwd, `${entry.sha}^`, entry.sha));
-		if (paths === undefined) return { error: `cannot list the locked files of acceptance ticket ${entry.ticketId} (commit ${entry.sha}): its Log line has no whole list and git cannot read the commit` };
+		const commit = entry.paths === undefined ? await changedFiles(exec, cwd, `${entry.sha}^`, entry.sha) : [];
+		if (commit === undefined) {
+			return { problem: `cannot read the locked files of acceptance ticket ${entry.ticketId}: its Log line does not list them all and git cannot read its commit ${entry.sha}. Add \`; locked: <files>\` to its \`${entry.ticketId} done ${entry.sha}\` Log line, then resume` };
+		}
+		const paths = [...(entry.paths ?? entry.earlier ?? []), ...commit];
+		if (paths.length > MAX_LOCKED_FILES) return { problem: `acceptance ticket ${entry.ticketId} would lock ${paths.length} files, more than ${MAX_LOCKED_FILES}: name only its tests in its Log line (\`; locked: <files>\`), then resume` };
 		for (const path of paths) locked.add(path);
 	}
 	return { locked: [...locked].sort() };
@@ -477,7 +481,8 @@ function createLoopTask(ticketTask: TicketTask, prTask: ReturnType<typeof create
 					// #129: the acceptance locks of tickets finished in an earlier run, which this loop's state does not have.
 					if (!state.locked?.length) {
 						const rebuilt = await docLocks(text, task.input.cwd, exec);
-						if ("error" in rebuilt) return fail(rebuilt.error, [rebuilt.error]);
+						// Parked on its first pick: `resume` reads the doc again, so a Log line the person fixed is read.
+						if ("problem" in rebuilt) return pause(runtime, context, "plan", rebuilt.problem, state);
 						firstLocks = lockedOf(rebuilt);
 					}
 				}
@@ -488,7 +493,7 @@ function createLoopTask(ticketTask: TicketTask, prTask: ReturnType<typeof create
 				// #129: the first pick runs only the version `start` checked. Approved again in between: a person says, by resuming, that the version
 				// approved now is the one to run (the check below then moves the fingerprint on, as for a re-approval while running).
 				if (state.first && task.input.approved !== undefined && approval !== task.input.approved) {
-					const reason = `the plan was approved again after start checked it (checked ${task.input.approved.replace(/^sha256:/, "")}, now ${(approval ?? "none").replace(/^sha256:/, "")}): resume to run the version approved now`;
+					const reason = `the plan's approval changed after start checked it (checked ${task.input.approved.replace(/^sha256:/, "")}, now ${(approval ?? "none").replace(/^sha256:/, "")}): resume to run the version approved now`;
 					return pause(runtime, context, "plan", reason, { phase: "pick", first: false, ...carry, approved: task.input.approved });
 				}
 				if (carry.approved) {

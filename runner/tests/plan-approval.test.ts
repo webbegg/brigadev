@@ -5,6 +5,7 @@ import { writeFileSync } from "node:fs";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { approvalOf, approvePlan } from "../../lib/plan-gate.ts";
 import { parseTicketList } from "../../lib/ticket-list.ts";
+import { approvedFingerprint, startLoop } from "../src/cli.ts";
 import { resumeLoop } from "../src/control.ts";
 import { commitFile, depsWithHook, docText, isolateEnv, makeWorker, makeWorkspace, openFixtureRunner, readDoc, type FixtureRunner, type Workspace } from "./fixture.ts";
 
@@ -76,12 +77,27 @@ describe("plan approval while running (S4)", () => {
 		const id = await runner.start(ws.docPath, { approved: pinned });
 		const paused = (await runner.settle(id)) as { status: string; paused: string };
 		assert.equal(paused.status, "waiting");
-		assert.match(paused.paused, /^the plan was approved again after start checked it \(checked [0-9a-f]+, now [0-9a-f]+\): resume to run the version approved now$/);
+		assert.match(paused.paused, /^the plan's approval changed after start checked it \(checked [0-9a-f]+, now [0-9a-f]+\): resume to run the version approved now$/);
 		assert.equal((await runner.status(id)).kind, "plan");
 		assert.deepEqual(worker.prompts, [], "no ticket ran on a version start never checked");
 		assert.deepEqual((await resumeLoop(runner, ws.docPath)).result, "delivered");
 		assert.equal(((await runner.settle(id)) as { result: { status: string } }).result.status, "done");
 		assert.deepEqual(statuses(), { T1: "done", T2: "done" });
+	});
+
+	it("the CLI passes the approval it checked into the loop (#129 review R3-002)", async () => {
+		const checked = approvePlan(docText([T1, T2]), "2026-11-30");
+		assert.deepEqual(approvedFingerprint(checked), { approved: approvalOf(checked)!.fingerprint });
+		assert.deepEqual(approvedFingerprint(docText([T1, T2])), {}, "never approved: nothing to pin");
+		assert.deepEqual(approvedFingerprint(checked.replace("First behavior.", "First behavior, reworded.")), {}, "stale: nothing to pin");
+		writeFileSync(ws.docPath, approvePlan(checked.replace("First behavior.", "First behavior, reworded."), "2026-12-01"));
+		const worker = makeWorker({ T1: commitFile("t1.txt"), T2: commitFile("t2.txt") });
+		runner = await openFixtureRunner(ws, worker);
+		let out = "";
+		const code = await startLoop(runner, ws.docPath, { out: (text) => (out += `${text}\n`), err: () => {} }, approvedFingerprint(checked));
+		assert.equal(code, 1);
+		assert.match(out, /the plan's approval changed after start checked it/);
+		assert.deepEqual(worker.prompts, []);
 	});
 
 	it("the approval start checked runs as before (#129)", async () => {

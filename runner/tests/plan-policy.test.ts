@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { approvePlan } from "../../lib/plan-gate.ts";
-import { answerDecision } from "../src/control.ts";
+import { answerDecision, resumeLoop } from "../src/control.ts";
 import { MAX_LOCKED_FILES } from "../src/integrity.ts";
 import { parseTicketList } from "../../lib/ticket-list.ts";
 import { askUser, bash, commitFile, docText, fakeClock, git, isolateEnv, makeWorker, makeWorkspace, openFixtureRunner, readDoc, type FixtureRunner, type Isolation, type Step, type Workspace } from "./fixture.ts";
@@ -109,6 +109,22 @@ describe("locked acceptance tests (S10)", () => {
 		runner = await openFixtureRunner(ws, worker);
 		const paused = (await runner.settle(await runner.start(ws.docPath))) as { paused?: string };
 		assert.match(paused.paused ?? JSON.stringify(paused), /the worker changed locked acceptance test accept\.test\.txt/);
+	});
+
+	it("a fresh start that cannot read the locks parks instead of running without them; resume reads the fixed Log line (#129 review R4-001)", async () => {
+		committedAcceptance();
+		// A commit git does not have: no Log line lists the files, and the fallback cannot read them.
+		writeFileSync(ws.docPath, approvePlan(docText([doneAccept("deadbee"), IMPL]), "2026-12-01"));
+		const worker = makeWorker({ T2: [bash("echo weakened > accept.test.txt"), ...commitFile("impl.txt")] });
+		runner = await openFixtureRunner(ws, worker);
+		const id = await runner.start(ws.docPath);
+		const paused = (await runner.settle(id)) as { paused?: string };
+		assert.match(paused.paused ?? JSON.stringify(paused), /^cannot read the locked files of acceptance ticket T1: .*commit deadbee\. Add `; locked: <files>` to its `T1 done deadbee` Log line, then resume$/);
+		assert.deepEqual(worker.prompts, [], "no worker ran without the locks");
+		writeFileSync(ws.docPath, readDoc(ws).replace("- L1 (2026-11-20): start", "- L1 (2026-11-20): start\n- L2 (2026-11-21): T1 done deadbee reproduced (test -f impl.txt failed as expected); locked: accept.test.txt"));
+		assert.deepEqual((await resumeLoop(runner, ws.docPath)).result, "delivered");
+		const after = (await runner.settle(id)) as { paused?: string };
+		assert.match(after.paused ?? JSON.stringify(after), /the worker changed locked acceptance test accept\.test\.txt/);
 	});
 
 	it("the Log line names every locked file, past five (#129)", async () => {
