@@ -82,6 +82,43 @@ describe("locked acceptance tests (S10)", () => {
 		assert.match(worker.prompts[1].system, /## Locked acceptance tests\n[^\n]*\n- accept\.test\.txt/, "a later worker is told which files are locked");
 	});
 
+	// #129: a fresh start (no store from the run that locked them) still holds the locks, read back from the doc.
+	const committedAcceptance = () => {
+		writeFileSync(`${ws.repo}/accept.test.txt`, "assert impl\n");
+		git(ws.repo, "add", "-A");
+		git(ws.repo, "commit", "-q", "-m", "acceptance tests");
+		return git(ws.repo, "rev-parse", "--short=7", "HEAD").trim();
+	};
+	const doneAccept = (sha: string) => ACCEPT.replace("— pending", `— done ${sha} reproduced (test -f impl.txt failed as expected); locked 1 file`);
+
+	it("a fresh start reads the locks back from the acceptance ticket's Log line (#129)", async () => {
+		const sha = committedAcceptance();
+		const text = docText([doneAccept(sha), IMPL]).replace("- L1 (2026-11-20): start", `- L1 (2026-11-20): start\n- L2 (2026-11-21): T1 done ${sha} reproduced (test -f impl.txt failed as expected); locked: accept.test.txt`);
+		writeFileSync(ws.docPath, approvePlan(text, "2026-12-01"));
+		const worker = makeWorker({ T2: [bash("echo weakened > accept.test.txt"), ...commitFile("impl.txt")] });
+		runner = await openFixtureRunner(ws, worker);
+		const paused = (await runner.settle(await runner.start(ws.docPath))) as { paused?: string };
+		assert.match(paused.paused ?? JSON.stringify(paused), /the worker changed locked acceptance test accept\.test\.txt/);
+		assert.match(worker.prompts[0].system, /## Locked acceptance tests\n[^\n]*\n- accept\.test\.txt/, "the worker is told which files are locked");
+	});
+
+	it("without a whole Log line, a fresh start locks the files of the acceptance ticket's done commit (#129)", async () => {
+		const sha = committedAcceptance();
+		writeFileSync(ws.docPath, approvePlan(docText([doneAccept(sha), IMPL]), "2026-12-01"));
+		const worker = makeWorker({ T2: [bash("echo weakened > accept.test.txt"), ...commitFile("impl.txt")] });
+		runner = await openFixtureRunner(ws, worker);
+		const paused = (await runner.settle(await runner.start(ws.docPath))) as { paused?: string };
+		assert.match(paused.paused ?? JSON.stringify(paused), /the worker changed locked acceptance test accept\.test\.txt/);
+	});
+
+	it("the Log line names every locked file, past five (#129)", async () => {
+		writeFileSync(ws.docPath, approvePlan(docText([ACCEPT, IMPL]), "2026-12-01"));
+		const worker = makeWorker({ T1: [bash("for i in 1 2 3 4 5 6 7; do echo t > a$i.test.txt; done"), bash("git add -A && git commit -q -m tests")], T2: commitFile("impl.txt") });
+		runner = await openFixtureRunner(ws, worker);
+		await runner.settle(await runner.start(ws.docPath));
+		assert.ok(logLines().some((line) => /T1 done .*; locked: a1\.test\.txt, a2\.test\.txt, a3\.test\.txt, a4\.test\.txt, a5\.test\.txt, a6\.test\.txt, a7\.test\.txt$/.test(line)), logLines().join("\n"));
+	});
+
 	it("a change left in the worktree only (the commit leaves the file alone) counts too", async () => {
 		writeFileSync(ws.docPath, approvePlan(docText([ACCEPT, IMPL]), "2026-12-01"));
 		const worker = makeWorker({ T1: acceptance, T2: (run) => (run === 1 ? [bash("echo weakened >> accept.test.txt"), bash("touch impl.txt && git add impl.txt && git commit -q -m impl")] : commitFile("impl.txt")) });
