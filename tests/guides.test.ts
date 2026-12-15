@@ -9,6 +9,7 @@ import { ASSETS_ROOT } from "../lib/runtime.ts";
 import { composeRequest } from "../lib/workflow-run.ts";
 import type { FrontmatterParser } from "../lib/agents.ts";
 import type { Workflow } from "../lib/workflows.ts";
+import { GUIDE_WORKFLOW_CASES } from "./helpers/guide-cases.ts";
 
 /**
  * Stand-in for Pi's YAML frontmatter parser (#185): nested maps by indentation, flow lists `[a, "b"]`, block lists
@@ -92,29 +93,8 @@ describe("guide frontmatter", () => {
 		assert.ok(!GUIDE_FILES.includes("codemode.md"));
 	});
 
-	it("parses the flow list, and returns undefined without a when", () => {
-		assert.deepEqual(guideWorkflows("---\nwhen:\n  workflows: [a, b-c]\n---\n# x", parse), ["a", "b-c"]);
-		assert.equal(guideWorkflows("# no frontmatter", parse), undefined);
-		assert.equal(guideWorkflows("---\nname: x\n---\n# x", parse), undefined);
-	});
-
-	it("reads any YAML form of the list through the frontmatter parser (#185)", () => {
-		assert.deepEqual(guideWorkflows("---\nwhen:\n  workflows:\n    - a\n    - b-c\n---\n# x", parse), ["a", "b-c"]);
-		assert.deepEqual(guideWorkflows('---\nwhen:\n  workflows: ["a", \'b\']\n---\n# x', parse), ["a", "b"]);
-		assert.deepEqual(guideWorkflows("---\nname: g\nwhen:\n  other: 1\n  workflows: [a]\n---\n# x", parse), ["a"]);
-		// A list that is not one of strings, or YAML that does not parse, names no workflow.
-		assert.equal(guideWorkflows("---\nwhen:\n  workflows: a\n---\n# x", parse), undefined);
-		assert.equal(guideWorkflows("---\nwhen:\n  workflows: [a\n---\n# x", parse), undefined);
-		assert.equal(guideWorkflows("---\nwhen:\n  workflows: [1, a]\n---\n# x", parse), undefined);
-		assert.equal(guideWorkflows("---\nwhen:\n  workflows: [true]\n---\n# x", parse), undefined);
-		assert.equal(guideWorkflows("---\nwhen:\n  workflows:\n---\n# x", parse), undefined);
-		assert.equal(guideWorkflows("---\nwhen:\n  workflows:\n    other: a\n---\n# x", parse), undefined);
-		assert.equal(guideWorkflows("---\nwhen:\n---\n# x", parse), undefined);
-		assert.equal(guideWorkflows("---\nwhen: bug-fix\n---\n# x", parse), undefined);
-		assert.equal(guideWorkflows("---\nwhen:\n  - workflows\n---\n# x", parse), undefined);
-		assert.deepEqual(guideWorkflows("---\nwhen:\n  workflows: []\n---\n# x", parse), []);
-		assert.deepEqual(guideWorkflows("---\nwhen:\n  workflows: [a, \" b \", \"\"]  # trailing\n---\n# x", parse), ["a", "b"]);
-		assert.deepEqual(guideWorkflows("---\r\nwhen:\r\n  workflows:\r\n    - a\r\n---\r\n# x", parse), ["a"]);
+	it("reads any YAML form of the list through the frontmatter parser, and undefined without a when (#185)", () => {
+		for (const [content, expected] of GUIDE_WORKFLOW_CASES) assert.deepEqual(guideWorkflows(content, parse), expected, JSON.stringify(content));
 	});
 
 	it("a parser that throws names no workflow and no guide", () => {
