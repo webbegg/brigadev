@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { redact } from "../lib/redact.ts";
+import { cpuMs } from "./helpers/timing.ts";
 
 test("redact: credentials in URLs", () => {
 	assert.equal(redact("git clone https://user:tok3n@github.com/o/r.git"), "git clone https://***@github.com/o/r.git");
@@ -79,7 +80,9 @@ test("redact: idempotent, handles empty and non-string input, and several secret
 });
 
 test("redact: 15k chars of near-matches stay linear", () => {
-	const started = performance.now();
-	for (const text of ["https://".repeat(5000), "a:".repeat(7500), "-p".repeat(7500), "ghp_".repeat(4000), "A".repeat(15000), "token=".repeat(3000)]) redact(text);
-	assert.ok(performance.now() - started < 500, `took ${Math.round(performance.now() - started)} ms`);
+	// CPU time, not wall time: a loaded machine slows the wall clock, not the work (#192).
+	const spent = cpuMs(() => {
+		for (const text of ["https://".repeat(5000), "a:".repeat(7500), "-p".repeat(7500), "ghp_".repeat(4000), "A".repeat(15000), "token=".repeat(3000)]) redact(text);
+	});
+	assert.ok(spent < 500, `took ${Math.round(spent)} ms`);
 });
