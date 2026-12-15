@@ -52,6 +52,11 @@ describe("traceabilitySection (S10)", () => {
 		assert.equal(row, "| S3 | T3 dropped, T4 pending | — | a \\| b \\| c |");
 	});
 
+	it("reads a spec's Check: and decisions from its continuation lines (#130)", () => {
+		const lines = traceabilitySection(DOC.replace("- S1 [D1]: login. Check:", "- S1 [D1]: login,\n  wrapped. Check:"), []);
+		assert.ok(lines.includes("| S1 | T1 done 1a2b3c4 (acceptance), T2 done 5d6e7f8, T4 pending | D1 | `node --test tests/login.test.ts` |"), lines.join("\n"));
+	});
+
 	it("is empty for a document without specs", () => {
 		assert.deepEqual(traceabilitySection("# X\n\n## Tasks\n- T1 [S1] inline: a done: `x` — pending\n", []), []);
 	});

@@ -45,14 +45,18 @@ describe("ticket list: parse", () => {
 	});
 
 	it("reads the status from the first ` — <status>` after done:, so a note naming a status stays the note (#130)", () => {
-		const list = parseTicketList("## Tasks\n- T1 [S1] inline: one deps: none done: `npm test` — done ab1a472 (was — blocked by #12)\n- T2 [S1] fix — done here deps: none done: `x` — pending\n- T3 [S1] t deps: none done: `echo a — done` — blocked — pending check\n- T4 [S1] — dropped (was — done)\n");
+		const list = parseTicketList("## Tasks\n- T1 [S1] inline: one deps: none done: `npm test` — done ab1a472 (was — blocked by #12)\n- T2 [S1] fix — done here deps: none done: `x` — pending\n- T3 [S1] t deps: none done: `echo a — done` — blocked — pending check\n- T4 [S1] fix — done here — dropped not needed\n- T5 [S1] t deps: none done: `npm test` — blocked needs you: done check failed (exit 1)\n- T6 [S1] t deps: none done: tests pass — done 1a2b3c4\n");
 		const got = list.tickets.map((t) => [t.id, t.status, t.note, t.done]);
 		assert.deepEqual(got, [
 			["T1", "done", "ab1a472 (was — blocked by #12)", "npm test"],
 			["T2", "pending", "", "x"],
 			["T3", "blocked", "— pending check", "echo a — done"],
-			["T4", "dropped", "(was — done)", undefined],
+			// Without done: the last status, as before: the title may name one.
+			["T4", "dropped", "not needed", undefined],
+			["T5", "blocked", "needs you: done check failed (exit 1)", "npm test"],
+			["T6", "done", "1a2b3c4", "tests pass"],
 		]);
+		assert.equal(list.tickets[3].title, "fix — done here");
 		assert.equal(list.tickets[1].title, "fix — done here");
 		// Rewriting the status keeps the body and drops the whole old note, statuses in it included.
 		const doc = "## Tasks\n- T1 [S1] inline: one deps: none done: `npm test` — blocked needs you (was — done)\n";

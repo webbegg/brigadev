@@ -21,7 +21,7 @@
 
 ### Fixed
 
-- **A ticket's status is the first ` — <status>` after its `done:`.** A note that names a status (`— done ab1a472 (was — blocked by #12)`) no longer moves the split, and rewriting the status keeps the ticket's body (#130).
+- **A ticket's status is the first ` — <status>` after its `done:`.** A note that names a status (`— done ab1a472 (was — blocked by #12)`) no longer moves the split, so the runner's notes keep the plan's fingerprint and rewriting the status keeps the ticket's body. A line without `done:` reads as before (#130).
 - **A spec's indented continuation lines are part of it.** The ready gate finds a `Check:` that wraps onto the next indented line, and the traceability table and changed-spec detection read the whole spec. A nested list item (`  - Check: ...`) still does not count (#130).
 
 ## [0.34.0] - 2026-12-12

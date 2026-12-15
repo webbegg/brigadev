@@ -81,6 +81,18 @@ describe("readyGate (S1)", () => {
 		assert.deepEqual(failing(doc(["- S1: a thing.", "Check: `npm test`.", SPECS[1]], TICKETS))["specs checked"], ["S1 has no Check:"]);
 	});
 
+	it("a runner note that names a status keeps the plan's fingerprint (#130 review R3-003)", () => {
+		const plan = doc(SPECS, TICKETS);
+		const noted = plan.replace("done: `npm test` — pending", "done: `npm test` — done 1a2b3c4 (was — blocked by #12)");
+		assert.notEqual(noted, plan);
+		assert.equal(planFingerprint(noted), planFingerprint(plan));
+	});
+
+	it("a spec names its decisions before its colon only, so a continuation line adds none (#130 review R3-004)", () => {
+		const wrapped = failing(doc(["- S1: a thing", "  as in [D9]. Check: `npm test`.", SPECS[1]], TICKETS));
+		assert.equal(wrapped.decisions, undefined, JSON.stringify(wrapped));
+	});
+
 	it("names a spec without Check:", () => {
 		assert.deepEqual(failing(doc(["- S1: a thing.", SPECS[1]], TICKETS))["specs checked"], ["S1 has no Check:"]);
 	});
