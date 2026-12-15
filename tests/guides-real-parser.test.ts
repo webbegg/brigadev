@@ -20,7 +20,9 @@ async function realParser(): Promise<FrontmatterParser | undefined> {
 		const pi = await import("@earendil-works/pi-coding-agent");
 		return (content) => pi.parseFrontmatter<Record<string, unknown>>(content);
 	} catch (error) {
-		if (REQUIRED) throw error;
+		// Only an absent package skips: a broken install (a missing peer, an ESM error) fails like any other test.
+		const absent = (error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND" && String((error as Error).message).includes("'@earendil-works/pi-coding-agent'");
+		if (REQUIRED || !absent) throw error;
 		return undefined;
 	}
 }
@@ -41,13 +43,16 @@ describe("guides through Pi's real frontmatter parser (#193)", { skip }, () => {
 		);
 	});
 
-	it("gives every package workflow in the menu its guides", () => {
+	it("gives every package workflow in the menu the guides that name it", () => {
 		const guides = (id: string) => menuGuides({ name: id, description: "d", order: 1, questions: [], body: "b", source: "package", filePath: join(ASSETS_ROOT, "workflows", `${id}.md`) } satisfies Workflow, ASSETS_ROOT, parse!).map((path) => path.slice(ASSETS_ROOT.length + 1));
 		const ids = readdirSync(join(ASSETS_ROOT, "workflows")).filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3));
 		assert.deepEqual(guides("bug-fix"), ["diagnosis.md", "delegation.md"]);
 		assert.deepEqual(guides("feature"), ["grill.md", "odd-tracking.md", "delegation.md"]);
 		assert.deepEqual(guides("issue"), ["diagnosis.md", "grill.md", "odd-tracking.md", "delegation.md"]);
 		assert.deepEqual(guides("docs"), []);
-		for (const id of ids) assert.ok(Array.isArray(guides(id)), id);
+		// Every workflow gets exactly the guides whose when.workflows names it, read by the real parser.
+		const named = (id: string) => GUIDE_FILES.filter((guide) => guideWorkflows(readFileSync(join(ASSETS_ROOT, guide), "utf8"), parse!)?.includes(id));
+		assert.ok(ids.length > 5, "the package workflows are found");
+		for (const id of ids) assert.deepEqual(guides(id), named(id), id);
 	});
 });
