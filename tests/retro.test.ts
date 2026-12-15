@@ -24,6 +24,8 @@ describe("taskSection", () => {
 		assert.equal(taskSection("## Task\nline one\nline two\n\n## Allowed edit surfaces\n- a\n"), "line one\nline two");
 		assert.equal(taskSection("## Task\nline one\nline two\n"), "line one\nline two");
 		assert.equal(taskSection("no sections\nat all"), "no sections\nat all");
+		// A heading inside the fenced user's words is not the brief's own (#186).
+		assert.equal(taskSection("## User's words (verbatim)\n````text\nfix it\n## Task\n```\nelse\n````\n\n## Task\nreal task\n\n## Delegation reason\nr\n"), "real task");
 	});
 });
 
