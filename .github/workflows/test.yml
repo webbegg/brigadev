@@ -51,6 +51,11 @@ jobs:
       - working-directory: runner
         run: npm ci --ignore-scripts
       - run: npm run typecheck
+      # The one test that needs the real Pi: the workflow menu's guides through Pi's frontmatter parser (#193). `npm test`
+      # skips it, since it installs no Pi; here the pinned Pi is installed, and BRIGADEV_REAL_PI=1 makes a missing one fail.
+      - run: node --test tests/guides-real-parser.test.ts
+        env:
+          BRIGADEV_REAL_PI: "1"
 
   runner:
     name: runner tests (node ${{ matrix.node }})
