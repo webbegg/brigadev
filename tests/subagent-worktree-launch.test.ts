@@ -104,6 +104,79 @@ describe("a writer in its worktree, through the subagent tool", () => {
 		assert.equal(git("status", "--porcelain"), "", "the parent tree is untouched until it applies the patch");
 	});
 
+	it("x twice in the Agents viewer cancels one writer: its patch is saved, the other task finishes (#181)", { timeout: 60_000 }, async () => {
+		const marker = path.join(root, "started-181");
+		const savedArgv1 = process.argv[1];
+		process.argv[1] = childScript;
+		const pi = createFakePi();
+		extension(pi);
+		(pi as any).exec = async (command: string, args: string[], options: { cwd: string }) => {
+			try {
+				return { stdout: execFileSync(command, args, { cwd: options.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }), stderr: "", code: 0, killed: false };
+			} catch (error: any) {
+				return { stdout: String(error.stdout ?? ""), stderr: String(error.stderr ?? ""), code: typeof error.status === "number" ? error.status : 1, killed: false };
+			}
+		};
+		const ctx: any = createFakeCtx({ cwd: repo, hasUI: true, idle: true });
+		ctx.mode = "tui";
+		let viewer: any;
+		let closed: Promise<void> | undefined;
+		ctx.ui.custom = (factory: any) => {
+			const theme = { fg: (_tone: string, s: string) => s, bold: (s: string) => s };
+			closed = new Promise<void>((resolve) => (viewer = factory({ requestRender() {}, terminal: { rows: 30, columns: 160 } }, theme, {}, resolve)));
+			return closed;
+		};
+		await pi.fire("session_start", { reason: "startup" }, ctx);
+		try {
+			const pending = pi.tool("subagent").execute(
+				"t",
+				{ tasks: [worker(`slow ${ops([{ write: "src/slow.ts", text: "s\n" }, { marker }, { wait: 30_000 }])}`, ["src/slow.ts"]), worker(`fast ${ops([{ write: "src/fast.ts", text: "f\n" }])}`, ["src/fast.ts"])] },
+				undefined,
+				undefined,
+				ctx,
+			);
+			let ended: unknown;
+			pending.then(
+				(r: any) => (ended = text(r)),
+				(e: Error) => (ended = e.message),
+			);
+			for (let waited = 0; !fs.existsSync(marker); waited += 50) {
+				if (ended !== undefined || waited > 20_000) assert.fail(`the slow writer never started: ${String(ended)}`);
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			// The viewer's command resolves when the viewer closes.
+			const viewerDone = pi.commands.get("brigadev:runs")!.handler("", ctx);
+			assert.ok(viewer, "the viewer opened");
+			// Select the slow writer's row by its text (the selected row starts with ›).
+			const screen = () => viewer.render(160).join("\n");
+			const selectedRow = () => screen().split("\n").find((l: string) => l.startsWith("›")) ?? "";
+			for (let i = 0; i < 5 && !/slow/.test(selectedRow()); i++) viewer.handleInput("j");
+			assert.match(selectedRow(), /slow/);
+			viewer.handleInput("x");
+			assert.match(screen(), /x again/, "the first x asks for a second");
+			viewer.handleInput("x");
+			const r = await pending;
+			const out = text(r);
+			const slow = r.details.results.find((res: any) => /slow/.test(res.task));
+			const fast = r.details.results.find((res: any) => /fast/.test(res.task));
+			assert.equal(slow.cancelled, true, out);
+			assert.equal(slow.cancelledBy, "user", out);
+			assert.ok(!fast.cancelled && fast.exitCode === 0, out);
+			const patch = /Patch: (\S+) /.exec(slow.note ?? "")?.[1];
+			assert.ok(patch?.startsWith(runsDir()), slow.note);
+			assert.match(fs.readFileSync(patch!, "utf8"), /src\/slow\.ts/);
+			assert.equal(worktreeCount(), 1);
+			viewer.handleInput("q");
+			await closed;
+			await viewerDone;
+		} finally {
+			// A failed assertion must not leave the viewer's repaint timer running.
+			viewer?.handleInput("q");
+			await pi.fire("session_shutdown", {}, ctx);
+			process.argv[1] = savedArgv1;
+		}
+	});
+
 	it("an aborted launch still saves the patch in the run folder and names it", { timeout: 60_000 }, async () => {
 		const marker = path.join(root, "started");
 		const controller = new AbortController();

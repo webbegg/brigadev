@@ -16,7 +16,7 @@ import { getMarkdownTheme, type ExtensionAPI, type ExtensionContext } from "@ear
 import { Container, Key, Markdown, matchesKey, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
 import { agentsCard, FINISHED_TTL_MS, visibleRuns, type AgentRun, type RunState } from "../lib/agents-card.ts";
-import { autoScroll, buildEntries, entryDetail, listRow, moveSelection, resolveSelection, scrollView, VIEWER_FOOTER, viewerTitle, type RecordedRun, type Selection, type TrackedRun } from "../lib/subagent-viewer.ts";
+import { autoScroll, buildEntries, cancelByKey, cancelPress, entryDetail, listRow, moveSelection, resolveSelection, scrollView, viewerFooter, viewerTitle, type RecordedRun, type Selection, type TrackedRun } from "../lib/subagent-viewer.ts";
 import { formatStatus, statusCounts } from "../lib/subagent-status.ts";
 import { queuedFields, subagentRow, syncRowTimer, type RowInput, type RowTimerState } from "../lib/subagent-row.ts";
 import { FULLSCREEN_OVERLAY, themePainter } from "../lib/tui-adapters.ts";
@@ -286,6 +286,8 @@ export default function (pi: ExtensionAPI) {
 	// Launches in flight by id: their result placeholders are the one source of the footer's running count
 	// and of the viewer's live rows, so nothing is counted by hand and no exit path can leave a count behind.
 	const launches = new Map<RunResult[], number>();
+	// The per-task cancel of each launch in flight, by launch id (runLaunch's exposeCancel); the viewer's x calls it (#181).
+	const cancels = new Map<number, (index: number) => boolean>();
 	let launchSeq = 0;
 	// Runs of launches that ended in this session, for the viewer.
 	let settled: TrackedRun[] = [];
@@ -614,7 +616,7 @@ export default function (pi: ExtensionAPI) {
 
 		try {
 			const launched = await runLaunch(
-					{ mode, tasks, results, signal, hooks },
+					{ mode, tasks, results, signal, hooks, exposeCancel: (cancel) => void cancels.set(id, cancel) },
 					{
 						slots,
 						runAgent: async (call) => {
@@ -677,6 +679,7 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 			// It no longer counts as running, its rows settle, and its runs stay viewable.
+			cancels.delete(id);
 			if (launchEpoch === epoch) {
 				launches.delete(results);
 				for (const cardRun of cards.values()) if (cardRun.state === "running") Object.assign(cardRun, { state: "failed", endedAt: Date.now() });
@@ -763,7 +766,7 @@ export default function (pi: ExtensionAPI) {
 		return buildEntries({ tracked, recorded, now: Date.now() });
 	};
 
-	// Read-only: browse the runs and their threads. Nothing here steers or stops a child.
+	// Browse the runs and their threads; x twice cancels one queued or running task (#181). Nothing here steers a child.
 	const openViewer = async (ctx: ExtensionContext) => {
 		if (ctx.mode !== "tui") return ctx.ui.notify("The Agents viewer needs the interactive UI", "error");
 		await ctx.ui.custom<void>((tui, theme, _kb, done) => {
@@ -771,6 +774,10 @@ export default function (pi: ExtensionAPI) {
 			let selection: Selection = { key: undefined, index: 0 };
 			let view = scrollView.initial();
 			let detailOnly = false;
+			// The task a first x armed for cancel; a second x on it cancels.
+			let armed: string | undefined;
+			// What the last cancel came to, shown until the next key.
+			let notice: string | undefined;
 			// The list changes while the viewer is open: repaint on every progress update, and once a second so elapsed times tick.
 			repaintViewer = () => tui.requestRender();
 			const timer = setInterval(() => tui.requestRender(), 1000);
@@ -792,6 +799,9 @@ export default function (pi: ExtensionAPI) {
 					const total = entryDetail(entry, detailWidth(tui.terminal.columns), home).length;
 					// Scroll keys act on what is on screen (a pinned thread is at its end).
 					const shown = { scroll: autoScroll(view, total, bodyHeight, entry?.active ?? false), follow: view.follow };
+					const press = cancelPress(armed, entry, data);
+					armed = press.armed;
+					notice = press.cancel ? (cancelByKey(cancels, press.cancel) ? `cancelling ${entry?.result.agent}` : "that task already ended") : undefined;
 					if (matchesKey(data, Key.escape) || data === "q") return close();
 					if (matchesKey(data, Key.down) || data === "j") [selection, view] = [moveSelection(entries, selection, 1), scrollView.initial()];
 					else if (matchesKey(data, Key.up) || data === "k") [selection, view] = [moveSelection(entries, selection, -1), scrollView.initial()];
@@ -821,7 +831,7 @@ export default function (pi: ExtensionAPI) {
 							detailScroll: view.scroll,
 							detailOnly,
 							empty: "No subagent runs in this session yet",
-							footer: VIEWER_FOOTER,
+							footer: viewerFooter(armed, entry, notice),
 						},
 						painter,
 					);
@@ -830,7 +840,7 @@ export default function (pi: ExtensionAPI) {
 		}, FULLSCREEN_OVERLAY);
 	};
 
-	pi.registerCommand("brigadev:runs", { description: "Agents viewer: every subagent run in this session with its thread (read-only)", handler: async (_args, ctx) => openViewer(ctx) });
+	pi.registerCommand("brigadev:runs", { description: "Agents viewer: every subagent run in this session with its thread (x twice cancels one live task)", handler: async (_args, ctx) => openViewer(ctx) });
 	pi.registerShortcut(VIEWER_KEY, { description: "Open the brigadev Agents viewer", handler: async (ctx) => openViewer(ctx) });
 
 	pi.registerCommand("brigadev:agents", {

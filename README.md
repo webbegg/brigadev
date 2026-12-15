@@ -8,7 +8,7 @@ brigadev is a [Pi](https://pi.dev) package for a disciplined development loop. T
 owns the outcome; a few focused subagents explore, write, verify and review with per-agent model
 routing; an evidence gate stands in front of every pull request, and a safety guard asks before
 anything destructive, published or pushed. It adds no UI beyond a branded startup header, a status bar, a
-todo list and two read-only viewers (changes, agents).
+todo list and two viewers (changes, read-only; agents, which can cancel one running task).
 
 [![test](https://github.com/webbegg/brigadev/actions/workflows/test.yml/badge.svg)](https://github.com/webbegg/brigadev/actions/workflows/test.yml)
 ![Node >= 22.19](https://img.shields.io/badge/node-%3E%3D22.19-green)
@@ -210,7 +210,7 @@ chips and a prompt section that settles where brigadev's and T3's rules overlap.
 | `/brigadev:cost` | Session cost by model and agent, cache hit rate, subscription usage windows |
 | `/brigadev:stats [all\|<N>d]` | Cost by phase, context percentiles, cache rebuilds, gate blocks, outcomes (the close line's `Outcome:`, per workflow) and failed subagent runs per agent, from Pi's session logs |
 | `alt+g`, `/brigadev:changes` | Uncommitted files and diffs (read-only) |
-| `alt+a`, `/brigadev:runs` | Agents viewer: every subagent run with its thread (read-only) |
+| `alt+a`, `/brigadev:runs` | Agents viewer: every subagent run with its thread; `x` twice cancels the selected queued or running task |
 | `/brigadev:grill <topic>` | Plan a feature by grilling (the full grill): one question at a time, then accept its specs and tasks; a feature document's name resumes it |
 | `/brigadev:ready [feature-doc]` | Ready gate of a plan (runnable tickets; specs resolved, checked, and covered; a clean `brigadev-plan-review` of this version). When it fails, the checklist. When it passes, one summary line of this exact version (title, path, fingerprint, spec and ticket counts, the review's counts) and each `(allow)` decision whole, then one confirm; yes writes the `Approved:` receipt, which the runner's `start` requires. The agent tells you when a plan's review is clean. Only you can approve, by this confirm or the auto-approve you turned on: the guard blocks the agent from writing the line |
 | `/brigadev:autoapprove [on\|off\|always\|never\|status]` | Auto-approve of clean plans: `on`/`off` for this session, `always`/`never` for every session (`plans.autoApprove`), `status` shows both. With it on, code approves a plan whose review is clean (the Log says `auto-approve`) and the agent builds it; plans with `(allow)` decisions still need `/brigadev:ready`. Offered on the first clean plan of a session |

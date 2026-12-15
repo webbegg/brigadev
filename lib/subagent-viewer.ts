@@ -1,6 +1,6 @@
-// Pure state for the read-only Agents viewer: the list of runs (queued, running,
-// settled), selection that survives live updates, scroll pinning, and the detail
-// pane of one run. The extension owns the terminal and feeds this the runs it
+// Pure state for the Agents viewer: the list of runs (queued, running, settled),
+// selection that survives live updates, scroll pinning, the detail pane of one
+// run, and the two-press cancel of one live task (#181); it steers nothing. The extension owns the terminal and feeds this the runs it
 // tracks; nothing here imports Pi or the TUI.
 
 import { threadRows } from "./agent-thread.ts";
@@ -142,7 +142,37 @@ export const scrollView = {
 };
 
 /** Key hints: the viewer only reads. */
-export const VIEWER_FOOTER = ["j/k run", "space/J/K scroll", "g/G top/end", "F thread only", "q close"].join(" · ");
+export const VIEWER_FOOTER = ["j/k run", "space/J/K scroll", "g/G top/end", "F thread only", "x cancel", "q close"].join(" · ");
+
+/**
+ * A queued or running task of a launch in flight, which the viewer can cancel: tracked live runs are keyed
+ * `<launch id>:<task index>`, runs read from the branch `r:…`.
+ */
+export const cancellable = (entry: ViewerEntry | undefined): boolean => Boolean(entry?.active && /^\d+:\d+$/.test(entry.key));
+
+/**
+ * One key press for the cancel (#181): the first `x` on a cancellable task arms it, a second `x` on the same task
+ * cancels it (`cancel` is its key); any other key, or `x` on another task, arms that one or disarms.
+ */
+export function cancelPress(armed: string | undefined, entry: ViewerEntry | undefined, data: string): { armed?: string; cancel?: string } {
+	if (data !== "x" || !entry || !cancellable(entry)) return {};
+	return armed === entry.key ? { cancel: entry.key } : { armed: entry.key };
+}
+
+/**
+ * The footer: the confirm line while the selected task is armed and still cancellable (one that ended under live
+ * updates drops it), else the key hints after `notice` (what the last cancel came to).
+ */
+export function viewerFooter(armed: string | undefined, entry: ViewerEntry | undefined, notice?: string): string {
+	if (armed !== undefined && entry?.key === armed && cancellable(entry)) return `x again: cancel ${entry.result.agent} · any other key keeps it`;
+	return notice ? `${notice} · ${VIEWER_FOOTER}` : VIEWER_FOOTER;
+}
+
+/** Calls the cancel of the launch a viewer key `<launch id>:<task index>` names; false for any other key, a launch no longer in flight, or a task that ended. */
+export function cancelByKey(cancels: ReadonlyMap<number, (index: number) => boolean>, key: string): boolean {
+	const match = /^(\d+):(\d+)$/.exec(key);
+	return match ? (cancels.get(Number(match[1]))?.(Number(match[2])) ?? false) : false;
+}
 
 /** The scroll offset to draw: the bottom for a pinned active run, otherwise the stored one kept inside the content. */
 export function autoScroll(state: ScrollState, total: number, visible: number, active: boolean): number {
