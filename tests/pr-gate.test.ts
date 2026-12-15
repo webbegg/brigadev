@@ -129,6 +129,11 @@ describe("decidePrGate", () => {
 			assert.deepEqual(decide("T2", [], { baseUnknown: true }).reasons, ["T2 branch (security: lib/guard-rules.ts) has no brigadev-verify run"]);
 			assert.equal(decide("T2", [verify("2026-01-01T00:00:00Z", "clean")], { baseUnknown: true }).action, "allow");
 		});
+		it("still asks when the T2 comes only from rigor careful (careful never loosens the gate; F29)", () => {
+			const decision = decidePrGate({ tier: "T2", categories: {}, records: [verify("2026-01-01T00:00:00Z", "clean")], branch: BRANCH, ledgerExists: true, baseUnknown: true, rigor: "careful" });
+			assert.equal(decision.action, "ask");
+			assert.ok(decision.reasons.includes(reason));
+		});
 		it("the block message says how to clear it", () => {
 			assert.match(prGateBlockMessage(decide("T0", [], { baseUnknown: true }), []), /base branch/);
 		});

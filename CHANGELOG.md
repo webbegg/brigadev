@@ -8,6 +8,7 @@
 
 ### Added
 
+- **`rigor: "careful"` in `brigadev.json`.** For every repository or one by its folder name, it makes every branch T2: the `check` risk line says `rigor careful` and asks for verify plus the lenses with R1 and R3, and the PR gate requires the verify. `default` changes nothing, and nothing lowers a tier. `/brigadev:doctor` lists invalid values.
 - **Versioned prompts.** The prompts the package serves carry one version, recorded with the fingerprint of their exact text in `assets/prompt-revisions.json` (version 1 is today's text). `npm test` fails when a served prompt changes without a new entry, and says to run `npm run eval` before adding it. See CONTRIBUTING.md.
 - **`subagent` takes the user's words.** The new `userWords` field (single and parallel) reaches the agent first, unchanged, as `## User's words (verbatim)` before `## Task`, so the request a summary was made from takes precedence over it. `assets/delegation.md` tells the parent to pass it. Some `subagent` field descriptions got shorter to keep the tool definitions within budget.
 - **A decision log.** Every `ask_user_choice` dialog you see leaves one line in `<repo docs>/decisions/<branch>.jsonl`: the question, the agent's lead, the options, the recommended one, and whether you chose an option, wrote your own answer, or dismissed it. `/brigadev:stats` adds a `decisions` line for its window: how many were asked and dismissed, and how often you chose the recommended option. A failed write never fails the question.

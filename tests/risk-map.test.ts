@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { branchRisk, classifyPaths, DEFAULT_RISK_MAP, formatRiskLine, mergeRiskMap, reviewRounds, riskNotice, resetRiskNotices } from "../lib/risk-map.ts";
+import { applyRigor, branchRisk, branchRiskFor, classifyPaths, DEFAULT_RISK_MAP, formatRiskLine, mergeRiskMap, reviewRounds, rigorFor, riskNotice, resetRiskNotices } from "../lib/risk-map.ts";
 import type { ExecFn } from "../lib/worktree-snapshot.ts";
 
 const classify = (...paths: string[]) => classifyPaths(paths, DEFAULT_RISK_MAP);
@@ -117,6 +117,39 @@ describe("formatRiskLine", () => {
 		assert.equal(formatRiskLine(classify("src/render.ts"), 5), "risk T1 → before PR: review R3, ≤5 revise rounds");
 		assert.equal(formatRiskLine(classify("lib/guard-rules.ts"), 0), "risk T2 security(lib/guard-rules.ts) → before PR: brigadev-verify + R1,R3, no revise rounds");
 		assert.equal(formatRiskLine(classify("README.md"), 0), "risk T0 → tests only");
+	});
+});
+
+describe("rigor (infinitary-borrowings S6)", () => {
+	it("rigorFor reads a string for every repository, or { default, repos } where the repository wins", () => {
+		assert.deepEqual(rigorFor({}, "app"), { rigor: "default", invalid: [] });
+		assert.deepEqual(rigorFor({ rigor: "careful" }, "app"), { rigor: "careful", invalid: [] });
+		assert.deepEqual(rigorFor({ rigor: { default: "careful", repos: { app: "default" } } }, "app"), { rigor: "default", invalid: [] });
+		assert.deepEqual(rigorFor({ rigor: { repos: { app: "careful" } } }, "app"), { rigor: "careful", invalid: [] });
+		assert.deepEqual(rigorFor({ rigor: { repos: { app: "careful" } } }, "other"), { rigor: "default", invalid: [] });
+	});
+
+	it("an invalid value is ignored and listed, never lowering anything", () => {
+		assert.deepEqual(rigorFor({ rigor: "quick" }, "app"), { rigor: "default", invalid: ['rigor: "quick" is not "default" or "careful"'] });
+		assert.deepEqual(rigorFor({ rigor: { default: 1, repos: { app: "quick", b: "careful" }, extra: true } }, "app"), {
+			rigor: "default",
+			invalid: ['rigor.default: 1 is not "default" or "careful"', 'rigor.repos.app: "quick" is not "default" or "careful"', "rigor.extra: unknown key"],
+		});
+		assert.deepEqual(rigorFor({ rigor: [] }, "app").invalid, ["rigor: not a string or an object"]);
+	});
+
+	it("careful makes any tier T2 with R1 and R3 added to the classified lenses; default changes nothing", () => {
+		const t0 = classify("README.md");
+		assert.deepEqual(applyRigor(t0, "default"), t0);
+		assert.deepEqual(applyRigor(t0, "careful"), { tier: "T2", categories: {}, lenses: ["R1", "R3"], rigor: "careful" });
+		assert.deepEqual(applyRigor(classify("src/App.tsx"), "careful").lenses, ["R1", "R3", "R5"]);
+		const t2 = classify("lib/guard-rules.ts");
+		assert.deepEqual(applyRigor(t2, "careful"), { ...t2, rigor: "careful" });
+	});
+
+	it("the risk line says rigor careful", () => {
+		assert.equal(formatRiskLine(applyRigor(classify("README.md"), "careful")), "risk T2 rigor careful → before PR: brigadev-verify + R1,R3, ≤2 revise rounds");
+		assert.equal(formatRiskLine(applyRigor(classify("lib/guard-rules.ts"), "careful")), "risk T2 rigor careful security(lib/guard-rules.ts) → before PR: brigadev-verify + R1,R3, ≤2 revise rounds");
 	});
 });
 
@@ -324,6 +357,15 @@ describe("branchRisk (S4)", () => {
 			throw new Error("boom");
 		};
 		assert.equal(await branchRisk(failing, repo, DEFAULT_RISK_MAP), undefined);
+	});
+
+	it("riskNotice and branchRiskFor apply rigor careful by the repository's folder name", async () => {
+		resetRiskNotices();
+		const careful = { rigor: { repos: { "my-repo": "careful" } } };
+		assert.equal((await branchRiskFor(exec, repo, careful))?.tier, "T2");
+		assert.equal((await branchRiskFor(exec, repo, { rigor: { repos: { other: "careful" } } }))?.tier, (await branchRisk(exec, repo, DEFAULT_RISK_MAP))?.tier);
+		assert.match((await riskNotice(exec, repo, careful)) ?? "", /^risk T2 rigor careful /);
+		resetRiskNotices();
 	});
 
 	it("riskNotice (S5 engine) shows the first time, then only when the tier or categories change", async () => {

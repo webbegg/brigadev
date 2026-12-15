@@ -99,6 +99,8 @@ export interface BrigadevSettings {
 	risk?: { paths?: Partial<Record<RiskCategory, string[]>>; repos?: Record<string, Partial<Record<RiskCategory, string[]>>> };
 	/** Revise rounds after the review before the PR (lib/risk-map.ts): an integer 0 to 5, default 2; the `check` risk line names it. */
 	review?: { maxRounds?: number };
+	/** `careful` treats every branch as T2 (lib/risk-map.ts `rigorFor`): a string for every repository, or `{ default, repos.<slug> }`. */
+	rigor?: "default" | "careful" | { default?: "default" | "careful"; repos?: Record<string, "default" | "careful"> };
 	/** Pi's codemode tool in the parent session; on unless false (/brigadev:codemode). */
 	codemode?: boolean;
 	/** Plan approval (lib/plan-auto-approve.ts): `autoApprove` true approves clean plans in every session, false never offers it. */

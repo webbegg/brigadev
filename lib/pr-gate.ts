@@ -22,6 +22,8 @@ export interface PrGateInput {
 	ledgerExists: boolean;
 	/** No base branch resolved: committed changes were not classified, so a tier below T2 is not trustworthy. */
 	baseUnknown?: boolean;
+	/** The repository's rigor (lib/risk-map.ts rigorFor): a careful T2 with an unknown base still asks, since that T2 saw no commits. */
+	rigor?: "default" | "careful";
 	/** The branch commits a source path (not only docs) since its base, or that cannot be told (unknown base, git failing): HEAD needs a passing test. */
 	sourceChanged?: boolean;
 	/** HEAD's tree and its source tree (docs removed), matched against recorded test runs; `error` when git could not compute them. Absent: no test check. */
@@ -91,7 +93,7 @@ export function decidePrGate(input: PrGateInput): PrGateDecision {
 	const early = [headTestReason(input), reproReason(input)].filter((reason): reason is string => reason !== undefined);
 	if (tier === "T0" && !input.baseUnknown) return early.length > 0 ? { action: "ask", reasons: early } : { action: "allow", reasons: [] };
 	const reasons: string[] = early;
-	if (input.baseUnknown && tier !== "T2") reasons.push(UNKNOWN_BASE_REASON);
+	if (input.baseUnknown && (tier !== "T2" || input.rigor === "careful")) reasons.push(UNKNOWN_BASE_REASON);
 	const verifies = input.records.filter((r): r is VerifyRecord => r.type === "verify" && r.branch === branch && r.outcome !== "failed");
 	// The latest by time; among equal times the one recorded last (the log is append-only).
 	const latestOf = (list: readonly VerifyRecord[]) => list.reduce<VerifyRecord | undefined>((best, record) => (!best || record.ts >= best.ts ? record : best), undefined);

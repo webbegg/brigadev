@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { analyzeTools, reviewWarnings, riskWarnings, TOOL_CHARS_LIMIT, type ToolInfo } from "../lib/doctor.ts";
+import { analyzeTools, reviewWarnings, rigorWarnings, riskWarnings, TOOL_CHARS_LIMIT, type ToolInfo } from "../lib/doctor.ts";
 import { PACKAGE_ROOT } from "../lib/runtime.ts";
 import { createFakeCtx, createFakePi } from "./helpers/fake-pi.ts";
 import { installPiStubs } from "./helpers/pi-stubs-loader.ts";
@@ -57,6 +57,14 @@ describe("analyzeTools", () => {
 	});
 	it("does not count brigadev or built-in definitions toward the limit", () => {
 		assert.equal(analyzeTools([own("big", "x".repeat(20_000)), builtin("bash")]).oversized, false);
+	});
+});
+
+describe("rigorWarnings (infinitary-borrowings S6)", () => {
+	it("lists each invalid rigor value as ignored", () => {
+		assert.deepEqual(rigorWarnings(undefined), []);
+		assert.deepEqual(rigorWarnings({ default: "careful", repos: { a: "default" } }), []);
+		assert.deepEqual(rigorWarnings("quick"), ['rigor: "quick" is not "default" or "careful" (ignored)']);
 	});
 });
 
