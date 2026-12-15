@@ -143,6 +143,9 @@ describe("decidePrGate", () => {
 			const message = prGateBlockMessage(decision, []);
 			assert.match(message, /rigor careful makes every branch T2/);
 			assert.match(message, /`Risk: <the category that fits the change>`/);
+			assert.equal(decision.rigorOnly, true, "the decision carries the fact; the block message does not parse the reason");
+			assert.doesNotMatch(prGateBlockMessage({ ...decision, rigorOnly: undefined }, []), /rigor careful makes/);
+			assert.equal(decidePrGate({ tier: "T2", categories: { security: ["lib/x.ts"] }, records: [], branch: BRANCH, ledgerExists: true, rigor: "careful" }).rigorOnly, undefined);
 		});
 	});
 
