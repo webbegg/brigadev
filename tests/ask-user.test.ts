@@ -1,6 +1,8 @@
 // extensions/ask-user.ts: ask_user_choice in the TUI component or, in an RPC client, Pi's standard dialogs; the run's abort closes either.
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, describe, it } from "node:test";
@@ -14,6 +16,8 @@ let askUser: (pi: any) => void;
 
 before(async () => {
 	for (const k of Object.keys(process.env)) if (k.startsWith("BRIGADEV_")) delete process.env[k];
+	// The tool writes the decision log to the repo docs folder: keep it in a scratch home.
+	process.env.BRIGADEV_HOME = mkdtempSync(join(tmpdir(), "ask-user-home-"));
 	const stubs = installPiStubs();
 	// The shared pi-tui stub lacks `Editor` and `wrapTextWithAnsi`, which ask-user imports: add them on top.
 	const tui = pathToFileURL(join(import.meta.dirname, "helpers", "pi-stubs", "pi-tui.ts")).href;

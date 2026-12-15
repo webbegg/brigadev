@@ -33,7 +33,7 @@ All keys are optional; `PI_CODING_AGENT_DIR` relocates the agent folder.
 ## Other files and variables
 
 - `~/.pi/agent/brigadev-profiles.json`: model routing profiles ([subagents.md](subagents.md)).
-- Repo docs folder `~/.brigadev/<repo>/` (`BRIGADEV_HOME` overrides `~/.brigadev`): feature documents in `tasks/`, review ledgers in `reviews/`, the evidence log in `evidence/`, and subagent runs in `runs/`. `<repo>` is the basename of the main worktree root, so every worktree of a repository shares one folder; outside git it is the directory name. The parent writes there without asking; subagents cannot. `/brigadev:status` and `/brigadev:doctor` print the resolved path.
+- Repo docs folder `~/.brigadev/<repo>/` (`BRIGADEV_HOME` overrides `~/.brigadev`): feature documents in `tasks/`, review ledgers in `reviews/`, the evidence log in `evidence/`, the decision log (each `ask_user_choice` question, the recommended option, and your answer) in `decisions/`, and subagent runs in `runs/`. `<repo>` is the basename of the main worktree root, so every worktree of a repository shares one folder; outside git it is the directory name. The parent writes there without asking; subagents cannot. `/brigadev:status` and `/brigadev:doctor` print the resolved path.
 - `BRIGADEV_STALL_TIMEOUT_MS`, `BRIGADEV_TOOL_STALL_TIMEOUT_MS`: child stall limits.
 - Orchestrator rules live in `assets/orchestrator.md` and the lazy files next to it (`delegation.md`, `odd-tracking.md`, `diagnosis.md`), re-read on every prompt; skills in `skills/*/SKILL.md` (then `/reload`). `/brigadev:harness off` drops the orchestrator prompt for the session (A/B testing).
 
