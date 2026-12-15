@@ -44,10 +44,15 @@ after(() => {
 	fs.rmSync(root, { recursive: true, force: true });
 });
 
+let execCalls = 0;
+let execRejects = false;
+
 function run(extension: (pi: any) => void, command: string, args = "", cwd = repo) {
 	const pi = createFakePi();
 	extension(pi);
 	(pi as any).exec = async (cmd: string, argv: string[], options: { cwd: string }) => {
+		execCalls++;
+		if (execRejects) throw new Error("exec failed");
 		try {
 			return { stdout: execFileSync(cmd, argv, { cwd: options.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }), stderr: "", code: 0, killed: false };
 		} catch (error: any) {
@@ -73,6 +78,54 @@ describe("the agents and profile views follow the branch tier (#183)", () => {
 		const text = ctx.notifications.map((n) => n.message).join("\n");
 		assert.match(text, /^brigadev-worker\s+a\/tier2 · .*\(profile:brigadev-worker@T2\)/m, text);
 		assert.match(text, /branch tier T2/, text);
+	});
+
+	const bothViews = async (cwd = repo) => {
+		const out: string[] = [];
+		for (const [extension, command] of [[subagents, "brigadev:agents"], [profiles, "brigadev:profile"]] as const) {
+			const { ctx, done } = run(extension, command, "", cwd);
+			await done;
+			out.push(`${command}\n${ctx.notifications.map((n) => n.message).join("\n")}`);
+		}
+		return out;
+	};
+
+	it("a profile without @T keys reads no git and adds no tier line", async () => {
+		writeJson("brigadev-profiles.json", { version: 1, active: "p", profiles: { p: { "brigadev-worker": "a/plain" } } });
+		execCalls = 0;
+		try {
+			for (const text of await bothViews()) {
+				assert.match(text, /^brigadev-worker .*a\/plain/m, text);
+				assert.doesNotMatch(text, /branch tier/, text);
+			}
+			assert.equal(execCalls, 0);
+		} finally {
+			writeJson("brigadev-profiles.json", { version: 1, active: "p", profiles: { p: { "brigadev-worker": "a/plain", "brigadev-worker@T2": "a/tier2" } } });
+		}
+	});
+
+	it("a git read that throws leaves both views on the plain route with the tier unknown", async () => {
+		execRejects = true;
+		try {
+			for (const text of await bothViews()) {
+				assert.match(text, /^brigadev-worker .*a\/plain/m, text);
+				assert.match(text, /branch tier unknown/, text);
+			}
+		} finally {
+			execRejects = false;
+		}
+	});
+
+	it("without rigor careful this branch is below T2, so @T2 does not apply and the views name its tier", async () => {
+		writeJson("brigadev.json", {});
+		try {
+			for (const text of await bothViews()) {
+				assert.match(text, /^brigadev-worker .*a\/plain/m, text);
+				assert.match(text, /branch tier T[01]: @T[01] keys apply/, text);
+			}
+		} finally {
+			writeJson("brigadev.json", { rigor: "careful" });
+		}
 	});
 
 	it("outside git both views use the plain key and say the tier is unknown", async () => {
