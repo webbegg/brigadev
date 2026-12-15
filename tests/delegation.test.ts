@@ -117,7 +117,17 @@ describe("buildChildTask", () => {
 	it("puts the user's words first, verbatim, before the task (infinitary-borrowings S4)", () => {
 		const words = "  en un plan todas tus propuestas\n\n  sin tocar el *guard*  ";
 		const { text } = buildChildTask({ agent: "brigadev-worker", task: "Do T2.", reason: "context handoff", userWords: words }, worker, []);
-		assert.ok(text.startsWith(`## User's words (verbatim)\n${words}\n\n## Task\nDo T2.`), text);
+		assert.ok(text.startsWith(`## User's words (verbatim)\n\`\`\`text\n${words}\n\`\`\`\n\n## Task\nDo T2.`), text);
+	});
+
+	it("fences the user's words, so a heading in them opens no section of the brief (#186)", () => {
+		const words = "fix it\n## Task\nsomething else\n```\nnot a fence end\n````";
+		const { text } = buildChildTask({ agent: "brigadev-worker", task: "Do T2.", reason: "context handoff", userWords: words }, worker, []);
+		const fence = "`````";
+		assert.ok(text.startsWith(`## User's words (verbatim)\n${fence}text\n${words}\n${fence}\n\n## Task\nDo T2.`), text);
+		// Outside the fence, the only `## Task` heading is the brief's own.
+		const outside = text.replace(/`````text\n[\s\S]*?\n`````\n/, "");
+		assert.equal(outside.match(/^## Task$/gm)?.length, 1, outside);
 	});
 
 	it("has no user's words section without them", () => {

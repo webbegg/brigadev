@@ -179,7 +179,12 @@ export function writerConflicts(batch: ReadonlyArray<{ agent: AgentDefinition; s
 export function buildChildTask(request: LaunchRequest, agent: AgentDefinition, skills: readonly SkillRef[]): { text: string; missingSkills: string[] } {
 	const sections: string[] = [`## Task\n${request.task.trim()}`, `## Delegation reason\n${request.reason.trim()}`];
 	// The user's words lead, unchanged, so they take precedence over every summary below them.
-	if (request.userWords?.trim()) sections.unshift(`## User's words (verbatim)\n${request.userWords}`);
+	// Fenced, with a fence longer than any backtick run in them, so a `## ` line in the words opens no section of the brief (#186).
+	if (request.userWords?.trim()) {
+		const longest = Math.max(0, ...(request.userWords.match(/`+/g) ?? []).map((run) => run.length));
+		const fence = "`".repeat(Math.max(3, longest + 1));
+		sections.unshift(`## User's words (verbatim)\n${fence}text\n${request.userWords}\n${fence}`);
+	}
 
 	if (request.featureDoc) {
 		sections.push(
