@@ -52,7 +52,7 @@ const docsRuns = () => runsDir(repoDocsDir(cwd));
 const text = (result: { content: Array<{ text: string }> }) => result.content.map((c) => c.text).join("\n");
 
 describe("registration", () => {
-	it("registers the subagent tool and the read-only viewer, nothing async", () => {
+	it("registers the subagent tool and the Agents viewer, nothing async", () => {
 		const { pi } = load();
 		assert.deepEqual([...pi.tools.keys()], ["subagent"]);
 		assert.ok(pi.commands.has("brigadev:runs"));
