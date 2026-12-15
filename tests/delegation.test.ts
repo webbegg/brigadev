@@ -113,4 +113,17 @@ describe("buildChildTask", () => {
 		assert.match(text, /## Allowed edit surfaces\n- src\/auth\/\*\*/);
 		assert.deepEqual(missingSkills, ["missing"]);
 	});
+
+	it("puts the user's words first, verbatim, before the task (infinitary-borrowings S4)", () => {
+		const words = "  en un plan todas tus propuestas\n\n  sin tocar el *guard*  ";
+		const { text } = buildChildTask({ agent: "brigadev-worker", task: "Do T2.", reason: "context handoff", userWords: words }, worker, []);
+		assert.ok(text.startsWith(`## User's words (verbatim)\n${words}\n\n## Task\nDo T2.`), text);
+	});
+
+	it("has no user's words section without them", () => {
+		for (const userWords of [undefined, "", "   "]) {
+			const { text } = buildChildTask({ agent: "brigadev-worker", task: "Do T2.", reason: "context handoff", userWords }, worker, []);
+			assert.ok(text.startsWith("## Task\nDo T2."), text);
+		}
+	});
 });

@@ -79,7 +79,8 @@ describe("registration", () => {
 describe("tool schema", () => {
 	it("subagent: the launch fields and parallel tasks, no async flag, every field optional", () => {
 		const schema = load().pi.tool("subagent").parameters;
-		assert.deepEqual(Object.keys(schema.properties).sort(), ["agent", "allowedEditSurfaces", "cwd", "featureDoc", "reason", "skills", "task", "tasks"]);
+		assert.deepEqual(Object.keys(schema.properties).sort(), ["agent", "allowedEditSurfaces", "cwd", "featureDoc", "reason", "skills", "task", "tasks", "userWords"]);
+		assert.ok("userWords" in schema.properties.tasks.items.properties, "parallel tasks take userWords too");
 		assert.equal(schema.required, undefined, "single and parallel calls share one schema; every field is optional");
 	});
 });

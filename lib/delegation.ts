@@ -9,6 +9,8 @@ export interface LaunchRequest {
 	allowedEditSurfaces?: string[];
 	featureDoc?: string;
 	skills?: string[];
+	/** The user's own words for this work, rendered verbatim before the task (infinitary-borrowings S4). */
+	userWords?: string;
 }
 
 export interface SkillRef {
@@ -176,6 +178,8 @@ export function writerConflicts(batch: ReadonlyArray<{ agent: AgentDefinition; s
 /** Builds the task message a subagent receives. Requirements travel by reference. */
 export function buildChildTask(request: LaunchRequest, agent: AgentDefinition, skills: readonly SkillRef[]): { text: string; missingSkills: string[] } {
 	const sections: string[] = [`## Task\n${request.task.trim()}`, `## Delegation reason\n${request.reason.trim()}`];
+	// The user's words lead, unchanged, so they take precedence over every summary below them.
+	if (request.userWords?.trim()) sections.unshift(`## User's words (verbatim)\n${request.userWords}`);
 
 	if (request.featureDoc) {
 		sections.push(

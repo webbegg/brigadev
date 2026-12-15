@@ -72,11 +72,12 @@ const launchFields = (described: boolean) => {
 	const d = (description: string) => (described ? { description } : {});
 	return {
 		agent: Type.String(d("Agent name")),
-		task: Type.String(d("Task; requirements by reference or verbatim")),
-		reason: Type.String(d('Delegation trigger, or "Risk: <category> (why)" for brigadev-verify')),
-		allowedEditSurfaces: Type.Optional(Type.Array(Type.String(), d("Writers: narrow repo-relative paths/globs"))),
-		featureDoc: Type.Optional(Type.String(d("Feature document path (read until ## Log)"))),
-		skills: Type.Optional(Type.Array(Type.String(), d("Skill names to read first"))),
+		task: Type.String(d("Requirements by reference or verbatim")),
+		reason: Type.String(d('Delegation trigger, or "Risk: <category> (why)" for verify')),
+		allowedEditSurfaces: Type.Optional(Type.Array(Type.String(), d("Writers: narrow repo paths/globs"))),
+		featureDoc: Type.Optional(Type.String(d("Feature document path"))),
+		skills: Type.Optional(Type.Array(Type.String(), d("Skills to read first"))),
+		userWords: Type.Optional(Type.String(d("Verbatim user words"))),
 	};
 };
 
@@ -88,7 +89,8 @@ const Params = Type.Object({
 	allowedEditSurfaces: described.allowedEditSurfaces,
 	featureDoc: described.featureDoc,
 	skills: described.skills,
-	cwd: Type.Optional(Type.String({ description: "Read-only agents: run in this checkout inside the project, e.g. .worktrees/<name> (default: the project)" })),
+	userWords: described.userWords,
+	cwd: Type.Optional(Type.String({ description: "Read-only agents: a checkout inside the project, e.g. .worktrees/<name>" })),
 	tasks: Type.Optional(Type.Array(Type.Object(launchFields(false)), { description: `Parallel independent units (max ${MAX_PARALLEL_TASKS}), same fields` })),
 });
 
@@ -411,7 +413,7 @@ export default function (pi: ExtensionAPI) {
 		const asked: LaunchRequest[] = params.tasks?.length
 			? params.tasks
 			: params.agent
-				? [{ agent: params.agent, task: params.task ?? "", reason: params.reason ?? "", allowedEditSurfaces: params.allowedEditSurfaces, featureDoc: params.featureDoc, skills: params.skills }]
+				? [{ agent: params.agent, task: params.task ?? "", reason: params.reason ?? "", allowedEditSurfaces: params.allowedEditSurfaces, featureDoc: params.featureDoc, skills: params.skills, userWords: params.userWords }]
 				: [];
 		// A plan review (plan-first-workflow S8) runs the task code writes, on the plan's fingerprint now; its result is recorded after the run.
 		const planReviews = new Map<number, PreparedReview>();
@@ -646,7 +648,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "subagent",
 		label: "Subagent",
-		description: "Run a focused brigadev agent in its own context, only for a named delegation trigger. Single: agent, task, reason. Parallel: tasks[]. Writers need allowedEditSurfaces.",
+		description: "Run a focused brigadev agent in its own context, for a named delegation trigger. Single: agent, task, reason. Parallel: tasks[]. Writers need allowedEditSurfaces.",
 		parameters: Params,
 
 		execute: async (_id, params, signal, onUpdate, ctx) => launch(params, signal, onUpdate, ctx),
