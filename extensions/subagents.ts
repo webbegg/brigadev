@@ -16,7 +16,7 @@ import { getMarkdownTheme, type ExtensionAPI, type ExtensionContext } from "@ear
 import { Container, Key, Markdown, matchesKey, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
 import { agentsCard, FINISHED_TTL_MS, visibleRuns, type AgentRun, type RunState } from "../lib/agents-card.ts";
-import { autoScroll, buildEntries, cancelPress, entryDetail, listRow, moveSelection, resolveSelection, scrollView, viewerFooter, viewerTitle, type RecordedRun, type Selection, type TrackedRun } from "../lib/subagent-viewer.ts";
+import { autoScroll, buildEntries, cancelByKey, cancelPress, entryDetail, listRow, moveSelection, resolveSelection, scrollView, viewerFooter, viewerTitle, type RecordedRun, type Selection, type TrackedRun } from "../lib/subagent-viewer.ts";
 import { formatStatus, statusCounts } from "../lib/subagent-status.ts";
 import { queuedFields, subagentRow, syncRowTimer, type RowInput, type RowTimerState } from "../lib/subagent-row.ts";
 import { FULLSCREEN_OVERLAY, themePainter } from "../lib/tui-adapters.ts";
@@ -766,12 +766,6 @@ export default function (pi: ExtensionAPI) {
 		return buildEntries({ tracked, recorded, now: Date.now() });
 	};
 
-	/** Cancels one live task by its viewer key `<launch id>:<task index>`; false when it already ended. */
-	const cancelRun = (key: string): boolean => {
-		const [launch, index] = key.split(":").map(Number);
-		return cancels.get(launch)?.(index) ?? false;
-	};
-
 	// Browse the runs and their threads; x twice cancels one queued or running task (#181). Nothing here steers a child.
 	const openViewer = async (ctx: ExtensionContext) => {
 		if (ctx.mode !== "tui") return ctx.ui.notify("The Agents viewer needs the interactive UI", "error");
@@ -782,6 +776,8 @@ export default function (pi: ExtensionAPI) {
 			let detailOnly = false;
 			// The task a first x armed for cancel; a second x on it cancels.
 			let armed: string | undefined;
+			// What the last cancel came to, shown until the next key.
+			let notice: string | undefined;
 			// The list changes while the viewer is open: repaint on every progress update, and once a second so elapsed times tick.
 			repaintViewer = () => tui.requestRender();
 			const timer = setInterval(() => tui.requestRender(), 1000);
@@ -805,7 +801,7 @@ export default function (pi: ExtensionAPI) {
 					const shown = { scroll: autoScroll(view, total, bodyHeight, entry?.active ?? false), follow: view.follow };
 					const press = cancelPress(armed, entry, data);
 					armed = press.armed;
-					if (press.cancel) cancelRun(press.cancel);
+					notice = press.cancel ? (cancelByKey(cancels, press.cancel) ? `cancelling ${entry?.result.agent}` : "that task already ended") : undefined;
 					if (matchesKey(data, Key.escape) || data === "q") return close();
 					if (matchesKey(data, Key.down) || data === "j") [selection, view] = [moveSelection(entries, selection, 1), scrollView.initial()];
 					else if (matchesKey(data, Key.up) || data === "k") [selection, view] = [moveSelection(entries, selection, -1), scrollView.initial()];
@@ -835,7 +831,7 @@ export default function (pi: ExtensionAPI) {
 							detailScroll: view.scroll,
 							detailOnly,
 							empty: "No subagent runs in this session yet",
-							footer: viewerFooter(armed === entry?.key ? entry : undefined),
+							footer: viewerFooter(armed, entry, notice),
 						},
 						painter,
 					);

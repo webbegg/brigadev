@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import type { RunResult } from "../lib/child-run.ts";
 import { emptyTally } from "../lib/cost.ts";
 import * as viewer from "../lib/subagent-viewer.ts";
-import { autoScroll, buildEntries, cancellable, cancelPress, entryDetail, listRow, moveSelection, resolveSelection, scrollView, VIEWER_FOOTER, viewerFooter, viewerTitle, type RecordedRun, type TrackedRun } from "../lib/subagent-viewer.ts";
+import { autoScroll, buildEntries, cancelByKey, cancellable, cancelPress, entryDetail, listRow, moveSelection, resolveSelection, scrollView, VIEWER_FOOTER, viewerFooter, viewerTitle, type RecordedRun, type TrackedRun } from "../lib/subagent-viewer.ts";
 
 const NOW = 1_000_000;
 const result = (over: Partial<RunResult> = {}): RunResult => ({ agent: "scout", task: "map the code", exitCode: 0, messages: [], stderr: "", usage: emptyTally(), stopReason: "stop", ...over });
@@ -265,7 +265,25 @@ describe("the viewer steers nothing; x cancels one live task (#181)", () => {
 		assert.deepEqual(cancelPress("3:1", a, "j"), {});
 		assert.deepEqual(cancelPress("3:1", b, "x"), { armed: "3:2" });
 		assert.deepEqual(cancelPress(undefined, live("3:1", doneRun()), "x"), {});
-		assert.equal(viewerFooter(undefined), VIEWER_FOOTER);
-		assert.match(viewerFooter(a), /^x again: cancel scout · any other key keeps it$/);
+		assert.equal(viewerFooter(undefined, a), VIEWER_FOOTER);
+		assert.match(viewerFooter("3:1", a), /^x again: cancel scout · any other key keeps it$/);
+		assert.equal(viewerFooter("3:1", b), VIEWER_FOOTER, "armed for another task");
+	});
+
+	it("an armed task that ends under live updates drops the confirm line (review R3-001)", () => {
+		assert.equal(viewerFooter("3:1", live("3:1", doneRun())), VIEWER_FOOTER);
+		assert.equal(viewerFooter("3:1", undefined), VIEWER_FOOTER);
+		assert.equal(viewerFooter(undefined, live("3:1", doneRun()), "that task already ended"), "that task already ended · " + VIEWER_FOOTER);
+	});
+
+	it("cancelByKey reaches the launch's cancel by `<launch>:<index>`, nothing else (review R3-002)", () => {
+		const calls: Array<[number, number]> = [];
+		const cancels = new Map<number, (index: number) => boolean>([[3, (i) => (calls.push([3, i]), i === 1)]]);
+		assert.equal(cancelByKey(cancels, "3:1"), true);
+		assert.equal(cancelByKey(cancels, "3:0"), false, "the launch says that task ended");
+		assert.equal(cancelByKey(cancels, "4:1"), false, "a launch no longer in flight");
+		assert.equal(cancelByKey(cancels, "r:id:x#0"), false);
+		assert.equal(cancelByKey(cancels, "3:x"), false);
+		assert.deepEqual(calls, [[3, 1], [3, 0]]);
 	});
 });

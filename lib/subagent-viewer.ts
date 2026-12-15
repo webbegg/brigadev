@@ -159,8 +159,20 @@ export function cancelPress(armed: string | undefined, entry: ViewerEntry | unde
 	return armed === entry.key ? { cancel: entry.key } : { armed: entry.key };
 }
 
-/** The footer: the key hints, or the confirm line while a task is armed. */
-export const viewerFooter = (armed: ViewerEntry | undefined): string => (armed ? `x again: cancel ${armed.result.agent} · any other key keeps it` : VIEWER_FOOTER);
+/**
+ * The footer: the confirm line while the selected task is armed and still cancellable (one that ended under live
+ * updates drops it), else the key hints after `notice` (what the last cancel came to).
+ */
+export function viewerFooter(armed: string | undefined, entry: ViewerEntry | undefined, notice?: string): string {
+	if (armed !== undefined && entry?.key === armed && cancellable(entry)) return `x again: cancel ${entry.result.agent} · any other key keeps it`;
+	return notice ? `${notice} · ${VIEWER_FOOTER}` : VIEWER_FOOTER;
+}
+
+/** Calls the cancel of the launch a viewer key `<launch id>:<task index>` names; false for any other key, a launch no longer in flight, or a task that ended. */
+export function cancelByKey(cancels: ReadonlyMap<number, (index: number) => boolean>, key: string): boolean {
+	const match = /^(\d+):(\d+)$/.exec(key);
+	return match ? (cancels.get(Number(match[1]))?.(Number(match[2])) ?? false) : false;
+}
 
 /** The scroll offset to draw: the bottom for a pinned active run, otherwise the stored one kept inside the content. */
 export function autoScroll(state: ScrollState, total: number, visible: number, active: boolean): number {
