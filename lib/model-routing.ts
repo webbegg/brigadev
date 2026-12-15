@@ -39,7 +39,8 @@ export function validateProfileName(name: string): string | undefined {
 }
 
 function validKey(key: string): boolean {
-	return key === DEFAULT_KEY || key === ORCHESTRATOR_KEY || /^[A-Za-z0-9][A-Za-z0-9._-]*\*?$/.test(key);
+	// A name or a prefix glob, optionally keyed to a branch risk tier: `brigadev-worker@T2`, `review-*@T1` (infinitary-borrowings S9).
+	return key === DEFAULT_KEY || key === ORCHESTRATOR_KEY || /^[A-Za-z0-9][A-Za-z0-9._-]*\*?(?:@T[0-2])?$/.test(key);
 }
 
 /** Parses a profiles file, dropping invalid parts and reporting each one. */
@@ -86,15 +87,29 @@ export function parseProfilesFile(raw: unknown): { file: ProfilesFile; problems:
 	return { file, problems };
 }
 
-/** Exact name, then the longest matching prefix glob, then "*". The orchestrator only matches its own key. */
-export function routeFor(profile: Profile | undefined, agentName: string): { entry: RouteEntry; key: string } | undefined {
+export type RouteTier = "T0" | "T1" | "T2";
+
+/** The longest prefix glob (`<prefix>*`, plus `suffix`) that matches `agentName`. */
+function longestGlob(profile: Profile, agentName: string, suffix: string): string | undefined {
+	return Object.keys(profile)
+		.filter((k) => k !== DEFAULT_KEY && k.endsWith(`*${suffix}`) && agentName.startsWith(k.slice(0, -(1 + suffix.length))))
+		.sort((a, b) => b.length - a.length)[0];
+}
+
+/**
+ * Exact name at the branch's tier, exact name, the longest matching prefix glob at the tier, the longest matching prefix
+ * glob, then "*". Without a known tier no `@T` key is tried. The orchestrator only matches its own key.
+ */
+export function routeFor(profile: Profile | undefined, agentName: string, tier?: RouteTier): { entry: RouteEntry; key: string } | undefined {
 	if (!profile) return undefined;
+	const at = tier ? `@${tier}` : undefined;
+	if (at && agentName !== ORCHESTRATOR_KEY && profile[`${agentName}${at}`]) return { entry: profile[`${agentName}${at}`], key: `${agentName}${at}` };
 	if (profile[agentName]) return { entry: profile[agentName], key: agentName };
 	if (agentName === ORCHESTRATOR_KEY) return undefined;
-	const globs = Object.keys(profile)
-		.filter((k) => k !== DEFAULT_KEY && k.endsWith("*") && agentName.startsWith(k.slice(0, -1)))
-		.sort((a, b) => b.length - a.length);
-	if (globs[0]) return { entry: profile[globs[0]], key: globs[0] };
+	const tierGlob = at ? longestGlob(profile, agentName, at) : undefined;
+	if (tierGlob) return { entry: profile[tierGlob], key: tierGlob };
+	const glob = longestGlob(profile, agentName, "");
+	if (glob) return { entry: profile[glob], key: glob };
 	if (profile[DEFAULT_KEY]) return { entry: profile[DEFAULT_KEY], key: DEFAULT_KEY };
 	return undefined;
 }
@@ -121,9 +136,11 @@ export function resolveAgentRoute(input: {
 	parent: { model?: string; thinking?: string };
 	/** A profile key tried before the agent's name; used only when the profile has exactly that key. */
 	routeKey?: string;
+	/** The branch's risk tier where the agent runs; undefined when unknown (no git, no base). */
+	tier?: RouteTier;
 }): ResolvedRoute {
 	const keyed = input.routeKey ? input.profile?.[input.routeKey] : undefined;
-	const match = input.routeKey && keyed ? { entry: keyed, key: input.routeKey } : routeFor(input.profile, input.agent.name);
+	const match = input.routeKey && keyed ? { entry: keyed, key: input.routeKey } : routeFor(input.profile, input.agent.name, input.tier);
 	const result: ResolvedRoute = { modelSource: "none", thinkingSource: "none", profileKey: match?.key };
 
 	if (match?.entry.model) [result.model, result.modelSource] = [match.entry.model, "profile"];
@@ -180,7 +197,8 @@ export function withRoute(file: ProfilesFile, profileName: string, key: string, 
 
 /** Profile keys that match no known agent (typos are silently ignored at launch otherwise). */
 export function unmatchedKeys(profile: Profile, agentNames: readonly string[]): string[] {
-	return Object.keys(profile).filter((key) => {
+	return Object.keys(profile).filter((tiered) => {
+		const key = tiered.replace(/@T[0-2]$/, "");
 		if (key === DEFAULT_KEY || key === ORCHESTRATOR_KEY) return false;
 		if (key === RECHECK_KEY) return !agentNames.includes("brigadev-verify");
 		if (key.endsWith("*")) return !agentNames.some((n) => n.startsWith(key.slice(0, -1)));

@@ -32,7 +32,8 @@ import { runLaunch, toResult, type Details, type LaunchHooks, type LaunchTask, t
 import { admitLaunch, enterVerifyAdmission, parseRecheck, pendingVerifies, reserveVerify, riskCategories, verifyBudget, VERIFY_AGENT, writerConflicts, type ActiveWriter, type LaunchRequest, type SkillRef } from "../lib/delegation.ts";
 import { appendEvidence, buildVerifyRecord, evidenceFile, readEvidence, type EvidenceRecord } from "../lib/evidence.ts";
 import { readCurrentBranch } from "../lib/commit-branch.ts";
-import { RECHECK_KEY, resolveAgentRoute, resolveModelRef, type ResolvedRoute } from "../lib/model-routing.ts";
+import { RECHECK_KEY, resolveAgentRoute, resolveModelRef, type ResolvedRoute, type RouteTier } from "../lib/model-routing.ts";
+import { branchRiskFor } from "../lib/risk-map.ts";
 import { costCalculator, currentModelRef, loadAgents, modelCatalog } from "../lib/pi-adapters.ts";
 import { effectiveProfile, readProfiles } from "../lib/profiles-store.ts";
 import { canonicalPath, isInside } from "../lib/paths.ts";
@@ -41,7 +42,7 @@ import { isChildSession, readSettings, writeSettings } from "../lib/runtime.ts";
 import { afterCleanReview, PLAN_AUTO_ENTRY, savedAutoApprove, type AfterReviewIo, type BranchEntry } from "../lib/plan-auto-approve.ts";
 import { cleanText } from "../lib/plan-summary.ts";
 import { loadOutputSchema } from "../lib/structured-output.ts";
-import { takeSnapshot } from "../lib/worktree-snapshot.ts";
+import { type ExecFn, takeSnapshot } from "../lib/worktree-snapshot.ts";
 import { displayPath, localDate } from "../lib/plan-docs.ts";
 import { nextStepAfterReview, PLAN_REVIEW_AGENT, preparePlanReview, recordReviewFile, type PreparedReview } from "../lib/plan-review.ts";
 import { worktreeTreeResult } from "../lib/worktree-tree.ts";
@@ -257,6 +258,16 @@ async function planReviewNote(review: PreparedReview, result: RunResult, io: Aft
 		return `${manual} Auto-approve failed (${cleanText(String((error as Error)?.message ?? error)).split("\n")[0].slice(0, 200)}): nothing was approved.`;
 	} finally {
 		release();
+	}
+}
+
+/** The branch's risk tier at `cwd` for tier routing; undefined without git, without a base branch, or on a failed read. */
+async function launchTier(exec: ExecFn, cwd: string): Promise<RouteTier | undefined> {
+	try {
+		const risk = await branchRiskFor(exec, cwd, readSettings());
+		return risk && !risk.baseUnknown ? risk.tier : undefined;
+	} catch {
+		return undefined;
 	}
 }
 
@@ -476,8 +487,11 @@ export default function (pi: ExtensionAPI) {
 		const profile = effectiveProfile(file, ctx.sessionManager.getBranch());
 		const parent = { model: currentModelRef(ctx), thinking: ctx.thinkingLevel };
 		const catalog = modelCatalog(ctx);
+		// Tier keys (`brigadev-worker@T2`, infinitary-borrowings S9) route by the risk tier of the branch the children run on, with
+		// the repository's `rigor` applied; an unknown tier (no git, no base branch) tries no tier key. Read only when a key needs it.
+		const tier = Object.keys(profile.profile ?? {}).some((key) => key.includes("@")) ? await launchTier(exec, cwd) : undefined;
 		// A recheck routes through the profile's recheck key when it has one, else like any verify.
-		const routes = resolved.map(({ request, agent }) => (agent ? resolveAgentRoute({ profile: profile.profile, agent, parent, routeKey: agent.name === VERIFY_AGENT && parseRecheck(request.reason) ? RECHECK_KEY : undefined }) : undefined));
+		const routes = resolved.map(({ request, agent }) => (agent ? resolveAgentRoute({ profile: profile.profile, agent, parent, tier, routeKey: agent.name === VERIFY_AGENT && parseRecheck(request.reason) ? RECHECK_KEY : undefined }) : undefined));
 		routes.forEach((route, i) => {
 			if (route?.model && route.modelSource !== "parent" && "error" in resolveModelRef(route.model, catalog, ctx.model?.provider)) {
 				problems.push(`${requests.length > 1 ? `task ${i + 1}: ` : ""}${resolved[i].request.agent} routes to unknown model "${route.model}" (${routeLabel(route, profile.name)}); fix it with /brigadev:profile set`);

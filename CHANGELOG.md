@@ -8,6 +8,7 @@
 
 ### Added
 
+- **Profiles route by risk tier.** A profile key may end in `@T0`, `@T1`, or `@T2` (`brigadev-worker@T2`, `review-*@T2`) to pick a model only when the branch the agent runs on has that tier, `rigor` included. Precedence: tier key of the name, the name, tier glob, glob, `*`; an unknown tier uses no tier key. The tier is read only when the profile has a tier key.
 - **Workflows name their guides.** The lazy guides (`diagnosis.md`, `grill.md`, `odd-tracking.md`, `delegation.md`) declare the menu workflows they serve in a `when:` frontmatter, and a request started from the workflow menu ends with one line naming the matching guides by path. The workflows keep their own references, and a chat without a workflow is unchanged. Prompt contract version 2.
 - **`docs/vocabulary.md`.** A never-say table for text you read (child process, bus, payload, stderr, stdout, and what to say instead). A test scans every string passed to the notify, confirm, select, input, status, and widget calls and fails on a never-say word; no current text uses one.
 - **`rigor: "careful"` in `brigadev.json`.** For every repository or one by its folder name, it makes every branch T2: the `check` risk line says `rigor careful` and asks for verify plus the lenses with R1 and R3, and the PR gate requires the verify. `default` changes nothing, and nothing lowers a tier. `/brigadev:doctor` lists invalid values.
