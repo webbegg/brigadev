@@ -36,13 +36,16 @@ export interface RetroRun {
 
 /** The `- item` lines of a writer's `## Allowed edit surfaces` section (lib/delegation.ts buildChildTask). */
 function surfacesOf(taskText: string): string[] | undefined {
-	const section = /^## Allowed edit surfaces\n((?:- .*\n?)+)/m.exec(taskText);
+	const section = /^## Allowed edit surfaces\n((?:- .*\n?)+)/m.exec(withoutUserWords(taskText));
 	const items = section?.[1].split("\n").flatMap((line) => (line.startsWith("- ") ? [line.slice(2).trim()] : []));
 	return items?.length ? items : undefined;
 }
 
 /** The `## Task` section of a run's task.md, every line of it (up to the next `## ` heading or the end), else the whole text. */
-export const taskSection = (taskText: string): string => /^## Task\n([\s\S]*?)(?=\n## |(?![\s\S]))/m.exec(taskText)?.[1].trim() ?? taskText.trim();
+export const taskSection = (taskText: string): string => /^## Task\n([\s\S]*?)(?=\n## |(?![\s\S]))/m.exec(withoutUserWords(taskText))?.[1].trim() ?? taskText.trim();
+
+/** The brief without its leading fenced `## User's words (verbatim)` block, whose lines are not the brief's sections (#186). */
+const withoutUserWords = (taskText: string): string => taskText.replace(/^## User's words \(verbatim\)\n(`{3,})text\n[\s\S]*?\n\1\n/, "");
 
 /** Reads `<docs>/runs/<runId>/` (task.md and result.json). */
 export function readRun(docsDir: string, runId: string): { ok: true; run: RetroRun } | { ok: false; error: string } {

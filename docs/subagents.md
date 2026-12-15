@@ -2,7 +2,7 @@
 
 ## The `subagent` tool
 
-`extensions/subagents.ts` runs each agent in its own `pi --mode json --no-session --no-skills` process, synchronously. At most 4 run at once; `tasks[]` takes up to 8 independent units in one call. Fields: `agent`, `task`, `reason` (required), `allowedEditSurfaces` (writers), `featureDoc` (read until `## Log`), `skills` (passed by exact path), `userWords` (the user's words, put verbatim before the task as `## User's words (verbatim)`).
+`extensions/subagents.ts` runs each agent in its own `pi --mode json --no-session --no-skills` process, synchronously. At most 4 run at once; `tasks[]` takes up to 8 independent units in one call. Fields: `agent`, `task`, `reason` (required), `allowedEditSurfaces` (writers), `featureDoc` (read until `## Log`), `skills` (passed by exact path), `userWords` (the user's words, put verbatim before the task as `## User's words (verbatim)`, inside a code fence so a heading in them opens no section).
 
 - `brigadev-explore`: read-only exploration, used when one batch of `read`/`grep`/`find`/`ls` does not settle it.
 - `brigadev-worker`: bounded writer. It needs narrow repo-relative `allowedEditSurfaces`; parallel writers must be disjoint; it never commits.
