@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { extractWriteTargets } from "../lib/bash-writes.ts";
 import { blankHeredocs, classifyCommand, collapseExpansions, COMMAND_KIND, commitDirectory, dashReading, HOOKS_BYPASS_REASON, HOOKS_PATH_REASON, joinContinuations, segmentDirectories, shellComments, tokenize, unwrap } from "../lib/command-classifier.ts";
+import { cpuMs } from "./helpers/timing.ts";
 
 const kinds = (command: string) => classifyCommand(command).map((m) => m.kind);
 const hardDenied = (command: string) => classifyCommand(command).some((m) => m.hardDeny);
@@ -1193,14 +1194,15 @@ describe("a command name that only holds substitutions or variables", () => {
 		for (const text of ["${X}/x.sh f", "$X f", "x${X}y f", '"${X}x" f']) assert.equal(collapseExpansions(text, "word"), text, text);
 		// Linear time (verify B1): 200 KB of words and of glued expansions.
 		// Nested unclosed substitutions in double quotes (round 1): a quoted run is scanned only to its closing quote.
-		const nested = performance.now();
-		classifyCommand('$X"$('.repeat(500));
-		assert.ok(performance.now() - nested < 2000, `nested: ${Math.round(performance.now() - nested)} ms`);
+		// CPU time, not wall time: a loaded machine slows the wall clock, not the work (#192).
+		const nested = cpuMs(() => classifyCommand('$X"$('.repeat(500)));
+		assert.ok(nested < 2000, `nested: ${Math.round(nested)} ms`);
 		for (const long of ["printf %s " + "ab ".repeat(70_000), '$X"y" '.repeat(30_000)]) {
-			const began = performance.now();
-			collapseExpansions(long, true);
-			collapseExpansions(long, "word");
-			assert.ok(performance.now() - began < 1000, `${long.slice(0, 12)}…: ${Math.round(performance.now() - began)} ms`);
+			const spent = cpuMs(() => {
+				collapseExpansions(long, true);
+				collapseExpansions(long, "word");
+			});
+			assert.ok(spent < 1000, `${long.slice(0, 12)}…: ${Math.round(spent)} ms`);
 		}
 	});
 
@@ -1278,10 +1280,11 @@ describe("line continuations and quotes inside a double-quoted ${…} (guard bra
 
 	it("stays fast on runs of unclosed braces and nested readings (R1-002, R4-001)", () => {
 		for (const text of ['"${'.repeat(20000), `${'"${'.repeat(20000)}}`, '"${"'.repeat(10000), "${".repeat(20000), "$\\\n{X} ".repeat(2000), `sh -c ${"'echo \"${U-'\"'}\" $(".repeat(8)}`]) {
-			const start = performance.now();
-			classifyCommand(text);
-			extractWriteTargets(text, "/w");
-			assert.ok(performance.now() - start < 3000, `${JSON.stringify(text.slice(0, 12))}… x${text.length}: ${Math.round(performance.now() - start)} ms`);
+			const spent = cpuMs(() => {
+				classifyCommand(text);
+				extractWriteTargets(text, "/w");
+			});
+			assert.ok(spent < 3000, `${JSON.stringify(text.slice(0, 12))}… x${text.length}: ${Math.round(spent)} ms`);
 		}
 	});
 

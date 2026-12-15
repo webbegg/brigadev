@@ -818,10 +818,13 @@ describe("real processes: grandchildren in a process group of their own", { skip
 	it("a child in the shell's group that cleans up on SIGTERM, not holding the pipes, finishes its cleanup", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "brigadev-bg-graceful-"));
 		const marker = join(dir, "cleaned");
-		const manager = createBgProcesses({ graceMs: 3000 });
+		const ready = join(dir, "ready");
+		// The grace covers the handler's 0.5 s with room for a loaded machine (#192); a handler that finishes ends the wait early.
+		const manager = createBgProcesses({ graceMs: 3000 + LOAD_SLACK_MS });
 		try {
-			const started = manager.start({ command: `perl -e '$SIG{TERM}=sub{select(undef,undef,undef,0.5); open(my $f, ">", $ARGV[0]); close $f; exit}; sleep 600' '${marker}' >/dev/null 2>&1 & wait`, cwd: process.cwd() });
-			await pause(500);
+			const started = manager.start({ command: `perl -e '$SIG{TERM}=sub{select(undef,undef,undef,0.5); open(my $f, ">", $ARGV[0]); close $f; exit}; open(my $r, ">", $ARGV[1]); close $r; sleep 600' '${marker}' '${ready}' >/dev/null 2>&1 & wait`, cwd: process.cwd() });
+			// SIGTERM only once the handler is installed: a fixed pause raced perl's start on a loaded machine (#192).
+			assert.ok(await until(() => existsSync(ready), LOAD_SLACK_MS), "perl installed its SIGTERM handler");
 			assert.equal((await manager.kill(started.id))?.state, "killed");
 			assert.ok(await until(() => existsSync(marker), LOAD_SLACK_MS), "the SIGTERM handler ran to the end");
 		} finally {

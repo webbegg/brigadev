@@ -170,7 +170,8 @@ describe("check tool", () => {
 			const before = records().length;
 			const started = Date.now();
 			const out = text(await run({ timeoutSeconds: 1 }));
-			assert.ok(Date.now() - started < 15_000);
+			// Well under the child's 60 s, so the kill ended it; loose enough for a loaded machine (#192).
+			assert.ok(Date.now() - started < 45_000, `took ${Date.now() - started} ms`);
 			assert.match(out.split("\n")[0], /^FAIL exit=timeout /);
 			assert.equal(records()[before].outcome, "unknown");
 		} finally {
@@ -183,7 +184,8 @@ describe("check tool", () => {
 		setTimeout(() => controller.abort(), 300);
 		const started = Date.now();
 		const out = text(await run({ command: 'node -e "setTimeout(() => {}, 60000)"' }, { signal: controller.signal }));
-		assert.ok(Date.now() - started < 15_000);
+		// Well under the child's 60 s, so the abort ended it; loose enough for a loaded machine (#192).
+		assert.ok(Date.now() - started < 45_000, `took ${Date.now() - started} ms`);
 		assert.match(out.split("\n")[0], /^FAIL exit=aborted /);
 	});
 
