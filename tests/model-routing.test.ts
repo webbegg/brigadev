@@ -100,6 +100,13 @@ describe("tier keys (infinitary-borrowings S9)", () => {
 		assert.throws(() => withRoute(file, "p", "brigadev-worker@T9", { model: "a/b" }), /Invalid routing key/);
 	});
 
+	it("rejects @T on the orchestrator and recheck keys, which are never routed by tier (#182)", () => {
+		const { file, problems } = parseProfilesFile({ version: 1, profiles: { p: { "orchestrator@T2": "a/b", "brigadev-verify-recheck@T1": "a/b", orchestrator: "a/o" } } });
+		assert.deepEqual(problems, ['profile "p": invalid key "orchestrator@T2"', 'profile "p": invalid key "brigadev-verify-recheck@T1"']);
+		assert.deepEqual(Object.keys(file.profiles.p), ["orchestrator"]);
+		assert.throws(() => withRoute({ version: 1, profiles: { p: {} } }, "p", "orchestrator@T0", { model: "a/b" }), /Invalid routing key/);
+	});
+
 	it("precedence: <agent>@<tier>, <agent>, longest <glob>@<tier>, longest <glob>, then *", () => {
 		assert.equal(routeFor(profile, "brigadev-worker", "T2")?.key, "brigadev-worker@T2");
 		assert.equal(routeFor(profile, "brigadev-worker", "T1")?.key, "brigadev-worker");
