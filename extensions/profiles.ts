@@ -25,7 +25,8 @@ import {
 } from "../lib/model-routing.ts";
 import { currentModelRef, loadAgents, modelCatalog } from "../lib/pi-adapters.ts";
 import { effectiveProfile, PROFILE_ENTRY, profilesPath, readProfiles, writePiDefaultModel, writeProfiles } from "../lib/profiles-store.ts";
-import { ASSETS_ROOT, isChildSession } from "../lib/runtime.ts";
+import { routeTierAt, routeTierLine } from "../lib/risk-map.ts";
+import { ASSETS_ROOT, isChildSession, readSettings } from "../lib/runtime.ts";
 
 const STATUS_KEY = "brigadev-profile";
 const SUBCOMMANDS = ["show", "list", "use", "default", "clear", "set", "new", "delete", "init", "path"] as const;
@@ -85,8 +86,11 @@ export default function (pi: ExtensionAPI) {
 		return false;
 	};
 
-	const describeRouting = (ctx: ExtensionContext): string => {
+	const describeRouting = async (ctx: ExtensionContext): Promise<string> => {
 		const { file, problems, eff } = effective(ctx);
+		// The route a launch on this branch would take: `@T` keys follow the branch tier (#183).
+		const tiered = Object.keys(eff.profile ?? {}).some((key) => key.includes("@"));
+		const tier = tiered ? await routeTierAt((command, args, options) => pi.exec(command, args, options), ctx.cwd, readSettings()) : undefined;
 		const agents = loadAgents(ctx);
 		const lines: string[] = [];
 		const header = eff.name ? `Profile: ${eff.name} (${eff.source})` : "Profile: none — agents use their definition or the session model";
@@ -96,10 +100,11 @@ export default function (pi: ExtensionAPI) {
 		lines.push(`orchestrator        ${currentModelRef(ctx) ?? "?"} · ${ctx.thinkingLevel ?? "?"}  (live)${orch?.model ? `  profile wants ${orch.model}${orch.thinking ? ` · ${orch.thinking}` : ""}` : ""}`);
 		const width = Math.max(18, ...agents.map((a) => a.name.length));
 		for (const agent of agents) {
-			const r = resolveAgentRoute({ profile: eff.profile, agent, parent: { model: currentModelRef(ctx), thinking: ctx.thinkingLevel } });
+			const r = resolveAgentRoute({ profile: eff.profile, agent, parent: { model: currentModelRef(ctx), thinking: ctx.thinkingLevel }, tier });
 			const source = r.profileKey ? `profile:${r.profileKey}` : r.modelSource;
 			lines.push(`${agent.name.padEnd(width)}  ${r.model ?? "?"} · ${r.thinking ?? "default"}  (${source})`);
 		}
+		if (tiered) lines.push(routeTierLine(tier));
 		const unknown = eff.profile ? unmatchedKeys(eff.profile, agents.map((a) => a.name)) : [];
 		if (unknown.length) lines.push(`⚠ routing keys that match no agent (ignored): ${unknown.join(", ")}`);
 		for (const p of problems) lines.push(`⚠ ${p}`);
@@ -147,7 +152,7 @@ export default function (pi: ExtensionAPI) {
 			try {
 				switch (sub) {
 					case "show":
-						return ctx.ui.notify(describeRouting(ctx), "info");
+						return ctx.ui.notify(await describeRouting(ctx), "info");
 					case "list": {
 						const names = Object.keys(file.profiles);
 						if (!names.length) return ctx.ui.notify("No profiles yet. Run /brigadev:profile init", "info");
