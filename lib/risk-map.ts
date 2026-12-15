@@ -369,6 +369,23 @@ export async function branchRiskFor(exec: ExecFn, cwd: string, settings: unknown
 	return result && applyRigor(result, rigorFor(settings, basename(result.root)).rigor);
 }
 
+/**
+ * The branch tier `@T` profile keys route by (lib/model-routing.ts): undefined without git, without a base branch, or on a
+ * failed read, so no tier key is tried. One reader for the launch and the routing views, so they show the same route (#183).
+ */
+export async function routeTierAt(exec: ExecFn, cwd: string, settings: unknown): Promise<Tier | undefined> {
+	try {
+		const risk = await branchRiskFor(exec, cwd, settings);
+		return risk && !risk.baseUnknown ? risk.tier : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** The line a routing view adds when the profile has `@T` keys: which tier they were read for. */
+export const routeTierLine = (tier: Tier | undefined): string =>
+	tier ? `branch tier ${tier}: @${tier} keys apply` : "branch tier unknown (no git or no base branch): no @T key applies";
+
 export async function riskNotice(exec: ExecFn, cwd: string, settings: unknown): Promise<string | undefined> {
 	try {
 		const result = await branchRiskFor(exec, cwd, settings);

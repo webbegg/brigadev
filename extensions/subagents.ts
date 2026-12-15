@@ -33,7 +33,7 @@ import { admitLaunch, enterVerifyAdmission, parseRecheck, pendingVerifies, reser
 import { appendEvidence, buildVerifyRecord, evidenceFile, NO_EVIDENCE_ENV, readEvidence, type EvidenceRecord } from "../lib/evidence.ts";
 import { readCurrentBranch } from "../lib/commit-branch.ts";
 import { RECHECK_KEY, resolveAgentRoute, resolveModelRef, type ResolvedRoute, type RouteTier } from "../lib/model-routing.ts";
-import { branchRiskFor } from "../lib/risk-map.ts";
+import { routeTierAt, routeTierLine } from "../lib/risk-map.ts";
 import { costCalculator, currentModelRef, loadAgents, modelCatalog } from "../lib/pi-adapters.ts";
 import { effectiveProfile, readProfiles } from "../lib/profiles-store.ts";
 import { canonicalPath, isInside } from "../lib/paths.ts";
@@ -263,14 +263,10 @@ async function planReviewNote(review: PreparedReview, result: RunResult, io: Aft
 }
 
 /** The branch's risk tier at `cwd` for tier routing; undefined without git, without a base branch, or on a failed read. */
-async function launchTier(exec: ExecFn, cwd: string): Promise<RouteTier | undefined> {
-	try {
-		const risk = await branchRiskFor(exec, cwd, readSettings());
-		return risk && !risk.baseUnknown ? risk.tier : undefined;
-	} catch {
-		return undefined;
-	}
-}
+const launchTier = (exec: ExecFn, cwd: string): Promise<RouteTier | undefined> => routeTierAt(exec, cwd, readSettings());
+
+/** True when a profile has a tier key, so the branch tier is worth reading. */
+const hasTierKeys = (profile: Record<string, unknown> | undefined): boolean => Object.keys(profile ?? {}).some((key) => key.includes("@"));
 
 function routeLabel(route: ResolvedRoute, profileName: string | undefined): string {
 	if (route.profileKey && profileName) return `profile:${profileName}/${route.profileKey}`;
@@ -490,7 +486,7 @@ export default function (pi: ExtensionAPI) {
 		const catalog = modelCatalog(ctx);
 		// Tier keys (`brigadev-worker@T2`, infinitary-borrowings S9) route by the risk tier of the branch the children run on, with
 		// the repository's `rigor` applied; an unknown tier (no git, no base branch) tries no tier key. Read only when a key needs it.
-		const tier = Object.keys(profile.profile ?? {}).some((key) => key.includes("@")) ? await launchTier(exec, cwd) : undefined;
+		const tier = hasTierKeys(profile.profile) ? await launchTier(exec, cwd) : undefined;
 		// A recheck routes through the profile's recheck key when it has one, else like any verify.
 		const routes = resolved.map(({ request, agent }) => (agent ? resolveAgentRoute({ profile: profile.profile, agent, parent, tier, routeKey: agent.name === VERIFY_AGENT && parseRecheck(request.reason) ? RECHECK_KEY : undefined }) : undefined));
 		routes.forEach((route, i) => {
@@ -842,11 +838,15 @@ export default function (pi: ExtensionAPI) {
 		handler: async (_args, ctx) => {
 			const profile = effectiveProfile(readProfiles().file, ctx.sessionManager.getBranch());
 			const parent = { model: currentModelRef(ctx), thinking: ctx.thinkingLevel };
+			// The route a launch on this branch would take: `@T` keys follow the branch tier (#183).
+			const tiered = hasTierKeys(profile.profile);
+			const tier = tiered ? await launchTier((command, args, options) => pi.exec(command, args, options), ctx.cwd) : undefined;
 			const lines = loadAgents(ctx).map((a) => {
 				const flags = [a.writer ? "writer" : "read-only", a.admission === "risk" ? "risk-gated" : "", a.source].filter(Boolean).join(", ");
-				const route = resolveAgentRoute({ profile: profile.profile, agent: a, parent });
+				const route = resolveAgentRoute({ profile: profile.profile, agent: a, parent, tier });
 				return `${a.name} (${flags}) → ${route.model ?? "?"} · ${route.thinking ?? "default"} [${routeLabel(route, profile.name)}]\n    ${a.description}`;
 			});
+			if (tiered && lines.length > 0) lines.push(routeTierLine(tier));
 			ctx.ui.notify(lines.join("\n") || "No agents found", "info");
 		},
 	});
