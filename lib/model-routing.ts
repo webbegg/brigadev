@@ -40,6 +40,9 @@ export function validateProfileName(name: string): string | undefined {
 
 function validKey(key: string): boolean {
 	// A name or a prefix glob, optionally keyed to a branch risk tier: `brigadev-worker@T2`, `review-*@T1` (infinitary-borrowings S9).
+	// The orchestrator and recheck keys are never routed by tier, so a tier on them is refused instead of silently ignored (#182).
+	const [name, tier] = key.split("@");
+	if (tier !== undefined && (name === ORCHESTRATOR_KEY || name === RECHECK_KEY)) return false;
 	return key === DEFAULT_KEY || key === ORCHESTRATOR_KEY || /^[A-Za-z0-9][A-Za-z0-9._-]*\*?(?:@T[0-2])?$/.test(key);
 }
 
