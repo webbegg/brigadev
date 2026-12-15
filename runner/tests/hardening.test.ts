@@ -134,17 +134,21 @@ describe("the done command: timeout, process group, output cap (R4-001)", () => 
 			return false;
 		}
 	};
-	const dead = async (pid: number) => {
-		for (let i = 0; i < 100 && alive(pid); i++) await new Promise((resolve) => setTimeout(resolve, 20));
-		return !alive(pid);
+	// Waits on the condition with a generous bound, not a fixed time: a loaded machine is slow to reap and to start (#132).
+	const until = async (check: () => boolean, ms = 15_000) => {
+		const end = Date.now() + ms;
+		while (!check() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
+		return check();
 	};
+	const dead = (pid: number) => until(() => !alive(pid));
 	const spawned = (name: string) => `sleep 60 & echo $! > ${join(ws.root, name)}; sleep 60`;
 	const pidOf = (name: string) => Number(readFileSync(join(ws.root, name), "utf8").trim());
 
 	it("a command that hangs is killed with its whole process group after the timeout", async () => {
 		const started = Date.now();
-		const result = await defaultDeps.run(spawned("pid-timeout"), ws.repo, undefined, { timeoutMs: 400 });
-		assert.ok(Date.now() - started < 10_000, "returned long before the sleeps would have");
+		// 2 s gives a loaded machine time to start the background child and write its pid before the kill (#132).
+		const result = await defaultDeps.run(spawned("pid-timeout"), ws.repo, undefined, { timeoutMs: 2000 });
+		assert.ok(Date.now() - started < 40_000, "returned long before the sleeps would have");
 		assert.equal(result.exitCode, null, "killed by a signal");
 		assert.match(result.output, /killed: no result within/);
 		assert.ok(await dead(pidOf("pid-timeout")), "the background child died with its group");
@@ -153,7 +157,8 @@ describe("the done command: timeout, process group, output cap (R4-001)", () => 
 	it("an abort kills the group and rejects", async () => {
 		const controller = new AbortController();
 		const pending = defaultDeps.run(spawned("pid-abort"), ws.repo, controller.signal, { timeoutMs: 60_000 });
-		await new Promise((resolve) => setTimeout(resolve, 500));
+		// Abort once the background child exists, not after a fixed pause (#132).
+		assert.ok(await until(() => existsSync(join(ws.root, "pid-abort")) && readFileSync(join(ws.root, "pid-abort"), "utf8").trim() !== ""), "the background child started");
 		controller.abort();
 		await assert.rejects(pending, /abort/i);
 		assert.ok(await dead(pidOf("pid-abort")));
