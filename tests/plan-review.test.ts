@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { planFingerprint, reviewOf, reviewState } from "../lib/plan-gate.ts";
-import { blockingStreak, MAX_BLOCKING_REVIEWS, nextStepAfterReview, parseReviewResult, PLAN_REVIEW_AGENT, planReviewTask, preparePlanReview, recordPlanReview, recordReviewFile, reviewFindings, type PlanFinding, type PreparedReview } from "../lib/plan-review.ts";
+import { blockingStreak, MAX_BLOCKING_REVIEWS, reclassifiedCount, reclassifyFinding, nextStepAfterReview, parseReviewResult, PLAN_REVIEW_AGENT, planReviewTask, preparePlanReview, recordPlanReview, recordReviewFile, reviewFindings, type PlanFinding, type PreparedReview } from "../lib/plan-review.ts";
 
 const PLAN = [
 	"# Feature",
@@ -31,6 +31,54 @@ const planFile = (text = PLAN) => {
 	writeFileSync(path, text);
 	return path;
 };
+
+describe("reclassifyFinding: the user's call on a disputed finding (#131)", () => {
+	const reviewed = (findings: PlanFinding[] = [F(), F({ id: "F2", severity: "P3", location: "T1" })]) => recordPlanReview(PLAN, "2026-11-30", planFingerprint(PLAN), findings);
+
+	it("moves the finding's count in the Reviewed: receipt and logs who and why, so a plan with nothing else open is clean", () => {
+		const fp = planFingerprint(PLAN);
+		const out = reclassifyFinding(reviewed(), "2026-12-01", "F1", "P3", "Either reading is fine:\nboth pass S1.");
+		assert.equal(typeof out, "string");
+		const text = out as string;
+		assert.match(text, new RegExp(`\\nReviewed: ${fp} \\(2026-11-30\\) P0 0, P1 0, P2 0, P3 2\\n`));
+		assert.match(text, new RegExp(`\\n- L5 \\(2026-12-01\\): plan review ${fp} F1 reclassified P2 → P3 by the user: Either reading is fine: both pass S1\\.\\n`));
+		assert.equal(reviewState(text), "clean");
+		assert.equal(planFingerprint(text), fp, "the Log and the receipt are outside the fingerprint");
+		assert.deepEqual(reviewFindings(text).map((f) => [f.id, f.severity]), [["F1", "P3"], ["F2", "P3"]]);
+		assert.equal(reclassifiedCount(text), 1);
+		assert.equal(blockingStreak(text), 0, "the user's call ends the run of blocking reviews");
+	});
+
+	it("can raise a finding too, and a second call on the same finding moves it from where the first left it", () => {
+		const up = reclassifyFinding(reviewed(), "2026-12-01", "F2", "P1", "It breaks the login.") as string;
+		assert.equal(reviewState(up), "blocking");
+		assert.match(up, /F2 reclassified P3 → P1 by the user/);
+		const back = reclassifyFinding(up, "2026-12-01", "F2", "P3", "Not after all.") as string;
+		assert.match(back, /F2 reclassified P1 → P3 by the user/);
+		assert.match(back, /P0 0, P1 0, P2 1, P3 1\n/);
+	});
+
+	it("refuses what it cannot apply, and writes nothing", () => {
+		const text = reviewed();
+		assert.deepEqual(reclassifyFinding(text, "2026-12-01", "F9", "P3", "why"), { problem: "the current review has no finding F9 (its findings: F1, F2)" });
+		assert.deepEqual(reclassifyFinding(text, "2026-12-01", "F1", "P2", "why"), { problem: "F1 is already P2" });
+		assert.deepEqual(reclassifyFinding(text, "2026-12-01", "F1", "P3", "  "), { problem: "say why: the reason goes in the Log, where the next review reads it" });
+		assert.deepEqual(reclassifyFinding(PLAN, "2026-12-01", "F1", "P3", "why"), { problem: "the plan has no review of this version: run the plan review first" });
+		const edited = text.replace("- S1: a thing.", "- S1: another thing.");
+		assert.deepEqual(reclassifyFinding(edited, "2026-12-01", "F1", "P3", "why"), { problem: "the plan has no review of this version: run the plan review first" });
+	});
+
+	it("a new review of the version starts over: earlier reclassifications are history, its findings are the reviewer's", () => {
+		const fp = planFingerprint(PLAN);
+		const again = recordPlanReview(reclassifyFinding(reviewed(), "2026-12-01", "F1", "P3", "fine") as string, "2026-12-02", fp, [F()]);
+		assert.deepEqual(reviewFindings(again).map((f) => [f.id, f.severity]), [["F1", "P2"]]);
+		assert.equal(reclassifiedCount(again), 0);
+	});
+
+	it("the next review is told to keep the user's call", () => {
+		assert.match(planReviewTask("/x.md", "sha256:0123456789abcdef"), /reclassified … by the user/);
+	});
+});
 
 describe("recordPlanReview and reviewFindings (S8)", () => {
 	it("writes the receipt with counts by code, a summary Log line, and one Log line per finding", () => {

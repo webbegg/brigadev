@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { planFingerprint } from "../lib/plan-gate.ts";
-import { recordPlanReview } from "../lib/plan-review.ts";
+import { reclassifyFinding, recordPlanReview } from "../lib/plan-review.ts";
 import { cleanText, planSummary } from "../lib/plan-summary.ts";
 
 const PLAN = [
@@ -33,6 +33,11 @@ describe("planSummary: what /brigadev:ready shows before its confirm (grill-plan
 		const lines = planSummary(text, "~/x/tasks/login.md").split("\n");
 		assert.equal(lines.length, 1);
 		assert.equal(lines[0], `Plan: Login page · ~/x/tasks/login.md · ${planFingerprint(text)} · 2 specs, 2 tickets · review P0 0, P1 0, P2 0, P3 1`);
+	});
+
+	it("says how many findings the user reclassified (#131)", () => {
+		const text = reclassifyFinding(reviewed(PLAN), "2026-12-02", "F1", "P2", "Too big to review.") as string;
+		assert.match(planSummary(text, "p"), / · review P0 0, P1 0, P2 1, P3 0 \(1 reclassified by you\)$/);
 	});
 
 	it("says when there is no review", () => {

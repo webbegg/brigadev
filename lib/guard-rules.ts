@@ -10,7 +10,7 @@ import { type BranchFacts, decideWithBranchRule } from "./commit-branch.ts";
 import { isWithinSurfaces } from "./edit-surfaces.ts";
 import { canonicalPath, expandHome, isInside } from "./paths.ts";
 import { type Decision, isSensitivePath, type PermissionMode } from "./permission-policy.ts";
-import { approvalOf, reviewOf } from "./plan-gate.ts";
+import { approvalOf, reviewHistory, reviewOf } from "./plan-gate.ts";
 import { isRepoDocsPath } from "./repo-docs.ts";
 import type { BrigadevSettings } from "./runtime.ts";
 
@@ -50,12 +50,15 @@ export const EVIDENCE_BLOCK =
 	"Blocked by brigadev guard: the evidence log is written only by the recorder, so a recorded test result cannot be forged. Read it if you need it; run the tests to add to it.";
 
 export const PLAN_APPROVAL_BLOCK =
-	"Blocked by brigadev guard: a plan's receipts are written only by code. Only the user approves a plan, with /brigadev:ready (the Approved: line), and only a brigadev-plan-review run records its Reviewed: line. Leave those lines as they are: ask the user to run /brigadev:ready, or run the plan review.";
+	"Blocked by brigadev guard: a plan's receipts and review history are written only by code. Only the user approves a plan, with /brigadev:ready (the Approved: line), only a brigadev-plan-review run records its Reviewed: line and its `plan review sha256:…` Log lines, and only the user reclassifies a finding, with /brigadev:reclassify. Leave those lines as they are: correct the plan and log your own lines, ask the user, or run the plan review.";
 export const PLAN_DOCS_BASH_BLOCK =
 	"Blocked by brigadev guard: feature documents are changed with edit or write, not through bash (a plan's Approved: and Reviewed: lines are written only by code).";
 
-/** A receipt in a bash command: `Approved:` or `Reviewed:` and a fingerprint. The word alone (`grep Approved: notes.md > out`) is not one. */
-const RECEIPT_TEXT = /(?:Approved|Reviewed):\s*sha256/i;
+/**
+ * A receipt in a bash command: `Approved:` or `Reviewed:` and a fingerprint, or a review history line (`plan review sha256`, #131). The word
+ * alone (`grep Approved: notes.md > out`) is not one.
+ */
+const RECEIPT_TEXT = /(?:Approved|Reviewed):\s*sha256|plan\s+review\s+sha256/i;
 
 /** LF line endings, as pi's edit tool matches (`normalizeToLF`). */
 const toLF = (text: string) => text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -120,8 +123,12 @@ function replayEdits(current: string, edits: Edit[]): string | undefined {
 	);
 }
 
-/** True when `after` carries a header receipt (`Approved:` or `Reviewed:`) that `before` did not have as it is (new, or another fingerprint, date, or count). */
+/**
+ * True when `after` carries a header receipt (`Approved:` or `Reviewed:`) that `before` did not have as it is (new, or another fingerprint,
+ * date, or count), or when its review history differs (#131): a `plan review sha256:` Log line added, changed, or removed.
+ */
 function receiptChanged(before: string | undefined, after: string): boolean {
+	if (reviewHistory(before ?? "").join("\n") !== reviewHistory(after).join("\n")) return true;
 	for (const read of [approvalOf, reviewOf] as Array<(text: string) => object | undefined>) {
 		const next = read(after);
 		if (!next) continue;
@@ -148,7 +155,7 @@ export function writesPlanApproval(toolName: string, input: unknown, current: st
 	if (!edits) return false;
 	const after = current === undefined ? undefined : replayEdits(current, edits);
 	if (after !== undefined) return receiptChanged(current, after);
-	const namesReceipt = (text: string) => /approved|reviewed:/i.test(fuzzyNormal(text));
+	const namesReceipt = (text: string) => /approved|reviewed:|plan\s+review\s+sha256/i.test(fuzzyNormal(text));
 	return edits.some((edit) => namesReceipt(edit.newText)) || (current !== undefined && namesReceipt(current));
 }
 

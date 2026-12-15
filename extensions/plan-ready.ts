@@ -13,7 +13,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { displayPath, localDate } from "../lib/plan-docs.ts";
-import { approvalOf, approvalState, approvePlan, readyGate } from "../lib/plan-gate.ts";
+import { approvalOf, approvalState, approvePlan, readyGate, reviewState, type Severity } from "../lib/plan-gate.ts";
+import { reclassifyFinding, reviewFindings } from "../lib/plan-review.ts";
 import { cleanText, planSummary } from "../lib/plan-summary.ts";
 import { expandHome } from "../lib/paths.ts";
 import { repoDocsDir } from "../lib/repo-docs.ts";
@@ -22,6 +23,7 @@ import { PLAN_AUTO_ENTRY, savedAutoApprove, sessionAutoApprove, type BranchEntry
 import { writeFileAtomic } from "../lib/ticket-list.ts";
 
 const USAGE = "Usage: /brigadev:ready [feature-doc]  (a path, or a name under the repo docs tasks/; none: pick one)";
+const RECLASSIFY_USAGE = "Usage: /brigadev:reclassify <feature-doc> <finding-id> <P0|P1|P2|P3> <reason>  (moves a finding of the plan's current review; the reason goes in its Log)";
 const AUTO_USAGE =
 	"Usage: /brigadev:autoapprove [on|off|always|never|status]  (on/off: this session; always/never: every session, saved in brigadev.json; status or none: show it)";
 
@@ -83,6 +85,54 @@ function approveAsShown(ctx: Pick<ExtensionContext, "ui">, path: string, shown: 
 	);
 }
 
+/** The plan a command argument names: a path (`~/` or from `cwd`), or a name under the repo docs `tasks/` (`.md` optional). */
+function planPath(arg: string, cwd: string, tasksDir: string): string {
+	return isAbsolute(expandHome(arg)) || arg.includes("/") ? resolve(cwd, expandHome(arg)) : join(tasksDir, arg.endsWith(".md") ? arg : `${arg}.md`);
+}
+
+/**
+ * /brigadev:reclassify (#131): the user's call on a disputed finding of the plan's current review, after one confirm. Code writes it (the
+ * `Reviewed:` counts and a Log line, lib/plan-review.ts); the guard keeps the agent from writing either, and the agent cannot run a command.
+ */
+async function reclassify(args: string, ctx: ExtensionContext): Promise<void> {
+	const parsed = /^(\S+)\s+([A-Za-z0-9-]{1,12})\s+(P[0-3])\s+(\S[\s\S]*)$/i.exec(args.trim());
+	if (!parsed) return ctx.ui.notify(RECLASSIFY_USAGE, "warning");
+	const [, arg, id, severity, reason] = parsed;
+	const to = severity.toUpperCase() as Severity;
+	const path = planPath(arg, ctx.cwd, join(repoDocsDir(ctx.cwd), "tasks"));
+	const shown = cleanText(displayPath(path)).replace(/\n/g, " ");
+	let text: string;
+	try {
+		text = readFileSync(path, "utf8");
+	} catch (error) {
+		return ctx.ui.notify(cleanText(`cannot read ${shown}: ${(error as Error).message}\n${RECLASSIFY_USAGE}`), "warning");
+	}
+	const out = reclassifyFinding(text, localDate(), id, to, reason);
+	if (typeof out !== "string") return ctx.ui.notify(cleanText(`${shown}: ${out.problem}; nothing written.`), "warning");
+	if (!ctx.hasUI) return ctx.ui.notify(`no UI: nothing reclassified. Run /brigadev:reclassify in an interactive session.`, "info");
+	const finding = reviewFindings(text).find((f) => f.id === id)!;
+	const body = cleanText(
+		`${finding.id} ${finding.severity} ${finding.location}: ${finding.problem} Impact: ${finding.impact} Fix: ${finding.correction}\nReason: ${reason.replace(/\s+/g, " ").trim()}\nThe Reviewed: counts move now, and the next review keeps your call.`,
+	);
+	let yes: boolean;
+	try {
+		yes = await ctx.ui.confirm(cleanText(`Reclassify ${id} from ${finding.severity} to ${to}?`), body);
+	} catch (error) {
+		return ctx.ui.notify(cleanText(`Not reclassified: the confirm failed (${(error as Error).message}).`), "warning");
+	}
+	if (!yes) return ctx.ui.notify("Not reclassified.", "info");
+	let now: string;
+	try {
+		now = readFileSync(path, "utf8");
+	} catch (error) {
+		return ctx.ui.notify(cleanText(`cannot read ${shown}: ${(error as Error).message}; nothing written.`), "warning");
+	}
+	if (now !== text) return ctx.ui.notify(`${shown} changed while you were reading it; nothing written. Run /brigadev:reclassify again.`, "warning");
+	writeFileAtomic(path, out);
+	const next = reviewState(out) === "clean" ? `No open P0–P2 findings: approve it with /brigadev:ready ${shown}.` : `Open P0–P2 findings remain: /brigadev:ready refuses it until they are corrected (and reviewed) or reclassified.`;
+	ctx.ui.notify(cleanText(`${id} is now ${to} in ${shown}. ${next}`), "info");
+}
+
 export default function (pi: ExtensionAPI) {
 	if (isChildSession()) return;
 
@@ -112,7 +162,7 @@ export default function (pi: ExtensionAPI) {
 				if (at === -1) return;
 				arg = docs[at];
 			}
-			const path = isAbsolute(expandHome(arg)) || arg.includes("/") ? resolve(ctx.cwd, expandHome(arg)) : join(tasksDir, arg.endsWith(".md") ? arg : `${arg}.md`);
+			const path = planPath(arg, ctx.cwd, tasksDir);
 			const shown = cleanText(displayPath(path)).replace(/\n/g, " ");
 
 			let text: string;
@@ -138,6 +188,11 @@ export default function (pi: ExtensionAPI) {
 			if (yes) return approveAsShown(ctx, path, shown, text);
 			ctx.ui.notify(`Not approved. Approve it later with /brigadev:ready ${shown}.`, "info");
 		},
+	});
+
+	pi.registerCommand("brigadev:reclassify", {
+		description: "Move a disputed finding of a plan's current review to another severity, with your reason. Args: <feature-doc> <finding-id> <P0-P3> <reason>",
+		handler: (args, ctx) => reclassify(args, ctx),
 	});
 
 	// Auto-approve (plan-auto-approve S4): only this user command changes it; the agent has no tool for it.

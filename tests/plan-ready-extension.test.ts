@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import readyExtension from "../extensions/plan-ready.ts";
-import { approvalState, approvePlan, planFingerprint } from "../lib/plan-gate.ts";
+import { approvalState, approvePlan, planFingerprint, reviewState } from "../lib/plan-gate.ts";
+import { recordPlanReview } from "../lib/plan-review.ts";
 import { createFakeCtx, createFakePi } from "./helpers/fake-pi.ts";
 import { withReview } from "./helpers/plan.ts";
 
@@ -55,7 +56,7 @@ describe("/brigadev:ready (grill-planning S2, S3)", () => {
 		writeFileSync(path, text);
 		return path;
 	};
-	const run = async (args: string, options: { hasUI?: boolean; confirm?: boolean | ((body: string) => boolean); pick?: (choices: string[]) => string | undefined } = {}) => {
+	const run = async (args: string, options: { hasUI?: boolean; confirm?: boolean | ((body: string) => boolean); pick?: (choices: string[]) => string | undefined; command?: string } = {}) => {
 		const pi = createFakePi();
 		readyExtension(pi as never);
 		const ctx = createFakeCtx({ cwd, hasUI: options.hasUI ?? true });
@@ -67,7 +68,7 @@ describe("/brigadev:ready (grill-planning S2, S3)", () => {
 				return typeof options.confirm === "function" ? options.confirm(body) : (options.confirm ?? false);
 			},
 		});
-		await pi.commands.get("brigadev:ready").handler(args, ctx);
+		await pi.commands.get(options.command ?? "brigadev:ready").handler(args, ctx);
 		return { pi, asked, text: ctx.notifications.map((n) => n.message).join("\n"), types: ctx.notifications.map((n) => n.type) };
 	};
 
@@ -76,7 +77,46 @@ describe("/brigadev:ready (grill-planning S2, S3)", () => {
 		const { pi } = await run("a", { confirm: false });
 		assert.equal(pi.tools.size, 0);
 		assert.equal(pi.handlers.size, 0);
-		assert.deepEqual([...pi.commands.keys()], ["brigadev:ready", "brigadev:autoapprove"]);
+		assert.deepEqual([...pi.commands.keys()], ["brigadev:ready", "brigadev:reclassify", "brigadev:autoapprove"]);
+	});
+
+	describe("/brigadev:reclassify (#131): only the user moves a disputed finding", () => {
+		const BASE = READY.replace(/^Reviewed: .*\n/m, "");
+		const DISPUTED = recordPlanReview(BASE, "2026-11-30", planFingerprint(BASE), [{ id: "F1", severity: "P2", location: "S1", problem: "Two readings.", impact: "x", correction: "Say which." }]);
+		const reclassify = (args: string, options: { hasUI?: boolean; confirm?: boolean } = {}) => run(args, { ...options, command: "brigadev:reclassify" });
+
+		it("shows the finding and asks one confirm; yes writes the Log line and moves the count, so the plan can be approved", async () => {
+			const path = put("a.md", DISPUTED);
+			const { asked, text } = await reclassify("a F1 P3 Either reading passes S1.", { confirm: true });
+			assert.equal(asked.length, 1);
+			assert.equal(asked[0].title, "Reclassify F1 from P2 to P3?");
+			assert.match(String(asked[0].body), /F1 P2 S1: Two readings\.[\s\S]*Reason: Either reading passes S1\./);
+			const after = readFileSync(path, "utf8");
+			assert.match(after, /plan review sha256:[0-9a-f]{16} F1 reclassified P2 → P3 by the user: Either reading passes S1\./);
+			assert.equal(reviewState(after), "clean");
+			assert.match(text, /F1 is now P3[\s\S]*\/brigadev:ready/);
+		});
+
+		it("no, no UI, a bad argument, or a finding it cannot move writes nothing", async () => {
+			const path = put("a.md", DISPUTED);
+			assert.match((await reclassify("a F1 P3 fine", { confirm: false })).text, /not reclassified/i);
+			assert.match((await reclassify("a F1 P3 fine", { hasUI: false })).text, /no UI/);
+			assert.match((await reclassify("a F1 P5 fine")).text, /^Usage: \/brigadev:reclassify/m);
+			assert.match((await reclassify("a F1 P3")).text, /^Usage: \/brigadev:reclassify/m);
+			assert.match((await reclassify("a F7 P3 fine")).text, /no finding F7/);
+			assert.equal(readFileSync(path, "utf8"), DISPUTED);
+		});
+
+		it("writes nothing when the plan changed while the user read the confirm", async () => {
+			const path = put("a.md", DISPUTED);
+			const pi = createFakePi();
+			readyExtension(pi as never);
+			const ctx = createFakeCtx({ cwd, hasUI: true });
+			Object.assign(ctx.ui as object, { confirm: async () => (writeFileSync(path, `${DISPUTED}more\n`), true) });
+			await pi.commands.get("brigadev:reclassify").handler("a F1 P3 fine", ctx);
+			assert.match(ctx.notifications.map((n) => n.message).join("\n"), /changed while you were reading it/);
+			assert.equal(readFileSync(path, "utf8"), `${DISPUTED}more\n`);
+		});
 	});
 
 	it("a failing gate shows the checklist and writes nothing", async () => {
