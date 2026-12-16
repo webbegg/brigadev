@@ -32,6 +32,9 @@ const FINDING_LINE = /^- L\d+ \(\d{4}-\d{2}-\d{2}\): plan review (sha256:[0-9a-f
 /** A review's summary line: its findings follow it. A finding's own text never matches (its line has the id after the fingerprint). */
 const SUMMARY_LINE = /^- L\d+ \(\d{4}-\d{2}-\d{2}\): plan review (sha256:[0-9a-f]{16}): P0 (\d+), P1 (\d+), P2 (\d+), P3 \d+(?: \(run [^)]*\))?$/;
 
+/** The user's reclassification of a finding (#131), written only by `reclassifyFinding` from /brigadev:reclassify. A finding's line never matches: its severity follows the id. */
+const RECLASS_LINE = /^- L\d+ \(\d{4}-\d{2}-\d{2}\): plan review (sha256:[0-9a-f]{16}) (\S+) reclassified (P[0-3]) → (P[0-3]) by the user: (.*)$/;
+
 /** Reviews in a row with open P0–P2 findings after which the agent stops correcting the plan alone and asks the user (one-gesture S1). */
 export const MAX_BLOCKING_REVIEWS = 3;
 const nonEmpty = (value: unknown) => typeof value === "string" && value.trim() !== "";
@@ -85,21 +88,67 @@ export function recordPlanReview(text: string, date: string, fingerprint: string
 	return out;
 }
 
-/** The findings of the plan's current review (its `Reviewed:` fingerprint is this version), read from `## Log`; [] when there is none. */
-export function reviewFindings(text: string): PlanFinding[] {
+/** The current review's findings, with the user's reclassifications applied, and how many of those there were. */
+function currentReview(text: string): { findings: PlanFinding[]; reclassified: number } {
 	const review = reviewOf(text);
-	if (!review || review.fingerprint !== planFingerprint(text)) return [];
+	if (!review || review.fingerprint !== planFingerprint(text)) return { findings: [], reclassified: 0 };
 	const lines = text.replace(/\r\n/g, "\n").split("\n");
 	const log = sectionRange(lines, "Log");
-	if (!log) return [];
-	// A review of the same version recorded twice: only the last one's lines.
+	if (!log) return { findings: [], reclassified: 0 };
+	// A review of the same version recorded twice: only the last one's lines, and the reclassifications made after it.
 	let found: PlanFinding[] = [];
+	let reclassified = 0;
 	for (let i = log.start; i < log.end; i += 1) {
-		if (SUMMARY_LINE.exec(lines[i])?.[1] === review.fingerprint) found = [];
+		if (SUMMARY_LINE.exec(lines[i])?.[1] === review.fingerprint) {
+			found = [];
+			reclassified = 0;
+		}
 		const match = FINDING_LINE.exec(lines[i]);
 		if (match?.[1] === review.fingerprint) found.push({ id: match[2], severity: match[3] as Severity, location: match[4], problem: match[5], impact: match[6], correction: match[7] });
+		const moved = RECLASS_LINE.exec(lines[i]);
+		const finding = moved?.[1] === review.fingerprint ? found.find((f) => f.id === moved[2]) : undefined;
+		if (finding) {
+			finding.severity = moved![4] as Severity;
+			reclassified += 1;
+		}
 	}
-	return found;
+	return { findings: found, reclassified };
+}
+
+/** The findings of the plan's current review (its `Reviewed:` fingerprint is this version), read from `## Log`, as the user reclassified them; [] when there is none. */
+export function reviewFindings(text: string): PlanFinding[] {
+	return currentReview(text).findings;
+}
+
+/** How many times the user reclassified a finding of the plan's current review (#131). */
+export function reclassifiedCount(text: string): number {
+	return currentReview(text).reclassified;
+}
+
+/**
+ * The plan with finding `id` of its current review moved to `to` by the user (#131): the `Reviewed:` counts move with it (the reviewer's
+ * date stays) and a Log line says who and why, for `/brigadev:ready` and the next review (whose task asks it to keep the call; a new review's
+ * findings are its own).
+ * Only /brigadev:reclassify calls it, so only the user
+ * does: the guard blocks the agent from writing either line. The problem instead when it cannot apply.
+ */
+export function reclassifyFinding(text: string, date: string, id: string, to: Severity, reason: string): string | { problem: string } {
+	const review = reviewOf(text);
+	const fingerprint = planFingerprint(text);
+	if (!review || review.fingerprint !== fingerprint) return { problem: "the plan has no review of this version: run the plan review first" };
+	const findings = reviewFindings(text);
+	const finding = findings.find((f) => f.id.toLowerCase() === id.toLowerCase());
+	if (!finding) return { problem: `the current review has no finding ${id} (${findings.length ? `its findings: ${findings.map((f) => f.id).join(", ")}` : "it has none"})` };
+	if (finding.severity === to) return { problem: `${finding.id} is already ${to}` };
+	// The Log's findings and the receipt's counts must agree, or the move would write a count the review never had (#131 verify B2).
+	if (SEVERITIES.some((s) => findings.filter((f) => f.severity === s).length !== review.counts[s])) {
+		return { problem: `the review's Log lines do not match its Reviewed: line (${countsLine(review.counts)}): run the plan review again` };
+	}
+	const why = oneLine(reason);
+	if (why === "") return { problem: "say why: the reason goes in the Log, where the next review reads it" };
+	const counts = { ...review.counts, [finding.severity]: review.counts[finding.severity] - 1, [to]: review.counts[to] + 1 };
+	const out = setHeaderLine(text, REVIEWED_LINE, `Reviewed: ${fingerprint} (${review.date}) ${countsLine(counts)}`);
+	return appendLogLine(out, date, `plan review ${fingerprint} ${finding.id} reclassified ${finding.severity} → ${to} by the user: ${why}`);
 }
 
 /** How many of the plan's last recorded reviews, in a row, had open P0–P2 findings (a review with none ends the count). */
@@ -107,11 +156,17 @@ export function blockingStreak(text: string): number {
 	const lines = text.replace(/\r\n/g, "\n").split("\n");
 	const log = sectionRange(lines, "Log");
 	if (!log) return 0;
-	let streak = 0;
+	// Each review's open P0–P2, as the user's reclassifications after it left them (#131).
+	const blocking: Array<{ fingerprint: string; open: number }> = [];
 	for (let i = log.start; i < log.end; i += 1) {
 		const match = SUMMARY_LINE.exec(lines[i]);
-		if (match) streak = Number(match[2]) + Number(match[3]) + Number(match[4]) > 0 ? streak + 1 : 0;
+		if (match) blocking.push({ fingerprint: match[1], open: Number(match[2]) + Number(match[3]) + Number(match[4]) });
+		const moved = RECLASS_LINE.exec(lines[i]);
+		const last = blocking.at(-1);
+		if (moved && last?.fingerprint === moved[1]) last.open += Number(BLOCKING.includes(moved[4] as Severity)) - Number(BLOCKING.includes(moved[3] as Severity));
 	}
+	let streak = 0;
+	for (const review of blocking) streak = review.open > 0 ? streak + 1 : 0;
 	return streak;
 }
 
@@ -125,8 +180,8 @@ export function nextStepAfterReview(blocking: number, streak: number, gateProble
 		return `no blocking findings, but the ready gate's format checks still fail (${gateProblems.join("; ")}): fix them in the plan, then run the plan review again; do not tell the user the plan is ready`;
 	if (blocking === 0) return "no blocking findings: end your turn and tell the user the plan is ready for their approval with /brigadev:ready <doc>. Never approve it yourself";
 	if (streak >= MAX_BLOCKING_REVIEWS)
-		return `open P0–P2 findings block ready, after ${streak} blocking reviews in a row: stop correcting alone and ask the user how to proceed, showing each open finding`;
-	return "open P0–P2 findings block ready: correct each one in the plan now, without asking the user, and log why per finding; a finding that needs a product decision becomes `- Dn (open): <question>` and is the only thing you ask. Then run the plan review again";
+		return `open P0–P2 findings block ready, after ${streak} blocking reviews in a row: stop correcting alone and ask the user how to proceed, showing each open finding; the user can reclassify one they dispute with /brigadev:reclassify <doc> <id> <P0-P3> <reason>`;
+	return "open P0–P2 findings block ready: correct each one in the plan now, without asking the user, and log why per finding; a finding that needs a product decision becomes `- Dn (open): <question>` and is the only thing you ask; a finding you think is wrong, tell the user why (only they can reclassify it, with /brigadev:reclassify). Then run the plan review again";
 }
 
 export type RecordOutcome = { recorded: true; receipt: string; blocking: number; streak: number; gateProblems: string[] } | { recorded: false; reason: string };
@@ -197,5 +252,6 @@ export function planReviewTask(docPath: string, fingerprint: string): string {
 		`Review the plan \`${docPath}\`, version ${fingerprint}: read it whole, from the top through \`## Log\`.`,
 		"Apply the spec, plan, and coverage lenses of your instructions, and check the plan's claims against the repository.",
 		"Earlier reviews are in `## Log` (`plan review sha256:…` lines): reuse a finding's id when it is the same issue.",
+		"A `plan review sha256:… <id> reclassified … by the user: <reason>` line is the user's call on that finding: keep that severity for the same issue unless the plan changed what it is about.",
 	].join("\n");
 }

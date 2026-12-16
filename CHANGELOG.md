@@ -8,6 +8,7 @@
 
 ### Added
 
+- **`/brigadev:reclassify <doc> <finding-id> <P0-P3> <reason>`: the user's call on a disputed plan review finding.** After one confirm, code moves the finding's count in the `Reviewed:` line and logs `plan review … F2 reclassified P2 → P3 by the user: <reason>`, so a plan with nothing else open can be approved without another review. `/brigadev:ready` shows `(n reclassified by you)`, and the next review is asked to keep the call. The agent cannot run the command (#131).
 - **Cancel one subagent task from the Agents viewer.** In `alt+a` / `/brigadev:runs`, `x` twice on a queued or running task cancels it alone; the other tasks of the launch finish, and a writer in its worktree saves its patch like an abort (#181).
 - **Writer worktrees (opt-in).** With `subagents.writerWorktree: true`, each writer runs in its own detached worktree of HEAD with `node_modules` (or `subagents.writerWorktreeLinks`) linked in, and returns a `patch.diff` (new, deleted, and binary files included) with its summary and any paths outside its surfaces; the worktree is always removed, and the parent applies the patch. Its checks are not recorded as evidence. A launch is refused while the parent has uncommitted changes inside the writer's surfaces.
 - **Profiles route by risk tier.** A profile key may end in `@T0`, `@T1`, or `@T2` (`brigadev-worker@T2`, `review-*@T2`) to pick a model only when the branch the agent runs on has that tier, `rigor` included. Precedence: tier key of the name, the name, tier glob, glob, `*`; an unknown tier uses no tier key. The tier is read only when the profile has a tier key. `orchestrator` and `brigadev-verify-recheck` take no tier: `orchestrator@T2` is reported as an invalid key instead of being silently ignored (#182). `/brigadev:agents` and `/brigadev:profile` show the route for the current branch's tier and name the tier (#183).
@@ -21,6 +22,7 @@
 
 ### Fixed
 
+- **The guard protects a plan's review history.** An agent write that adds, changes, or removes a `plan review sha256:…` line in `## Log` is blocked, like the `Approved:` and `Reviewed:` lines: the run of blocking reviews and the next review read those lines (#131).
 - **The runner keeps the acceptance locks on a fresh start.** An acceptance ticket's Log line names every locked file (not five), and a new loop reads the locks back from the doc (or from the ticket's done commit, for an older line), so a worker in a new run cannot edit the acceptance tests freely (#129).
 - **A new runner loop runs the plan approval `start` checked.** A plan approved again between `start`'s check and the loop's first pick parks the loop until `resume`, which runs the version approved now (#129).
 - **A ticket's status is the first ` — <status>` after its `done:`.** A note that names a status (`— done ab1a472 (was — blocked by #12)`) no longer moves the split, so the runner's notes keep the plan's fingerprint and rewriting the status keeps the ticket's body. A line without `done:` reads as before (#130).

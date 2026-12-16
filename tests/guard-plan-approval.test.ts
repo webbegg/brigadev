@@ -70,6 +70,37 @@ describe("writesPlanApproval", () => {
 		assert.match(PLAN_APPROVAL_BLOCK, /Reviewed:/);
 	});
 
+	it("the review history in ## Log too (#131): adding, changing, or removing a plan review line is blocked; other Log lines are not", () => {
+		const SUMMARY = "- L2 (2026-11-30): plan review sha256:0123456789abcdef: P0 0, P1 0, P2 1, P3 0";
+		const FINDING = "- L3 (2026-11-30): plan review sha256:0123456789abcdef F1 P2 S1: Two readings. Impact: x. Fix: y.";
+		const LOGGED = (...lines: string[]) => `${DOC()}${lines.join("\n")}\n`;
+		const before = LOGGED(SUMMARY, FINDING);
+		assert.equal(writesPlanApproval("write", { content: LOGGED(SUMMARY) }, LOGGED()), true, "a forged review line");
+		assert.equal(writesPlanApproval("edit", { edits: [{ oldText: "P2 S1", newText: "P3 S1" }] }, before), true, "a finding downgraded");
+		assert.equal(writesPlanApproval("edit", { edits: [{ oldText: `${FINDING}\n`, newText: "" }] }, before), true, "a finding removed");
+		assert.equal(writesPlanApproval("write", { content: LOGGED() }, before), true, "the history removed");
+		assert.equal(writesPlanApproval("edit", { edits: [{ oldText: `${FINDING}\n`, newText: `${FINDING}\n- L4 (2026-11-30): F1 fixed: S1 says which.\n` }] }, before), false, "a Log line of the agent's own");
+		assert.equal(writesPlanApproval("edit", { edits: [{ oldText: "- S1: a.", newText: "- S1: b." }] }, before), false, "a correction of the plan");
+		assert.equal(writesPlanApproval("edit", { edits: [{ oldText: "NOT THERE", newText: SUMMARY }] }, LOGGED()), true, "an edit that cannot be replayed naming one");
+		assert.equal(bashWritesPlanApproval(`echo '${SUMMARY}' >> plan.md`, "/t", "/home/u"), PLAN_APPROVAL_BLOCK);
+		assert.match(PLAN_APPROVAL_BLOCK, /plan review sha256:/);
+	});
+
+	it("a line hidden from the readers by a trailing space, NBSP, or \\r is a change; pi's fuzzy rewrite of the whole file is not (#131 verify B1)", () => {
+		const SUMMARY = "- L2 (2026-11-30): plan review sha256:0123456789abcdef: P0 0, P1 0, P2 1, P3 0";
+		const FINDING = "- L3 (2026-11-30): plan review sha256:0123456789abcdef F1 P2 S1: It’s vague — two readings… Impact: x. Fix: y.";
+		const before = `${DOC()}${SUMMARY}\n${FINDING}\n`;
+		// `\r\r\n` leaves a `\r` once CRLF is read as LF.
+		for (const tail of [" ", "\u00a0", "\r\r"]) {
+			assert.equal(writesPlanApproval("write", { content: before.replace(SUMMARY, SUMMARY + tail) }, before), true, JSON.stringify(tail));
+			assert.equal(writesPlanApproval("edit", { edits: [{ oldText: `${SUMMARY}\n`, newText: `${SUMMARY}${tail}\n` }] }, before), true, JSON.stringify(tail));
+		}
+		assert.equal(writesPlanApproval("write", { content: before.replace(/\n/g, "\r\n") }, before), false, "CRLF reads the same");
+		// No exact match for the curly quote: pi matches on the fuzzy text and writes the whole file in that form.
+		const fuzzy = `${DOC()}${SUMMARY}\n${FINDING}\n`.replace("Objective: x.", "Objective: it’s x.");
+		assert.equal(writesPlanApproval("edit", { edits: [{ oldText: "it's x.", newText: "it's y." }] }, fuzzy), false, "a fuzzy edit elsewhere");
+	});
+
 	it("an edit that cannot be replayed is blocked when it names a Reviewed: receipt, not for the word alone", () => {
 		const missing = { edits: [{ oldText: "NOT THERE", newText: "y" }] };
 		assert.equal(writesPlanApproval("edit", { edits: [{ oldText: "NOT THERE", newText: "Reviewed: sha256:0123456789abcdef (2026-11-30) P0 0, P1 0, P2 0, P3 0" }] }, DOC()), true);

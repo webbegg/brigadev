@@ -3,7 +3,7 @@
 // without asking. Everything is printed to the user's terminal from an agent-written plan, so it goes through cleanText. Pure: no I/O.
 
 import { planDecisions, planFingerprint, reviewOf } from "./plan-gate.ts";
-import { countsLine } from "./plan-review.ts";
+import { countsLine, reclassifiedCount } from "./plan-review.ts";
 import { parseTicketList, sectionRange } from "./ticket-list.ts";
 
 const SPEC = /^- S\d+[a-z]?(?:\s+(?:\([^)]*\)|\[[^\]]*\]))*:/;
@@ -25,6 +25,12 @@ export function cleanText(text: string): string {
 	});
 }
 
+/** ` (n reclassified by you)` when the user moved findings of the current review (#131); the counts shown are after the moves. */
+const reclassified = (text: string) => {
+	const n = reclassifiedCount(text);
+	return n > 0 ? ` (${n} reclassified by you)` : "";
+};
+
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 /** The summary of the plan `text` at `display` (its path as shown). */
@@ -36,7 +42,7 @@ export function planSummary(text: string, display: string): string {
 	const tickets = parseTicketList(lines.join("\n")).tickets.length;
 	const review = reviewOf(text);
 	const out = [
-		`Plan: ${title} · ${display} · ${planFingerprint(text)} · ${count(specs, "spec")}, ${count(tickets, "ticket")} · ${review ? `review ${countsLine(review.counts)}` : "no review"}`,
+		`Plan: ${title} · ${display} · ${planFingerprint(text)} · ${count(specs, "spec")}, ${count(tickets, "ticket")} · ${review ? `review ${countsLine(review.counts)}${reclassified(text)}` : "no review"}`,
 	];
 	const allows = planDecisions(text).filter((d) => d.qualifier === "allow");
 	if (allows.length) out.push("Allows (the runner runs these without asking):", ...allows.map((d) => `  ${d.id}: ${d.text}`));
