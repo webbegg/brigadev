@@ -4,7 +4,8 @@
 // right after `gh pr merge`, and an approval that expired meanwhile), on JSONL and SQLite. Also A5: `duplicate` and `closed` results of the `merge` command.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
@@ -12,10 +13,11 @@ import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/n
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { Storage } from "@earendil-works/pi-durable";
 import { mergeLoop, resumeLoop } from "../src/control.ts";
-import { POLL_MS, type PrDeps } from "../src/pr.ts";
+import { POLL_MS, PR_TASK, type PrDeps } from "../src/pr.ts";
+import { ledgerPath } from "../src/review.ts";
 import { defaultDeps, type TicketDeps } from "../src/tasks.ts";
 import { commitFile, context, docText, fakeClock, FEATURE_BRANCH, git, isolateEnv, makeWorker, makeWorkspace, openFixtureRunner, readDoc, type FixtureRunner, type Isolation, type Workspace } from "./fixture.ts";
-import { addRemote, drivers, FakeGh, FAIL, hangOnce, PASS, PENDING, prDepsOf, until } from "./pr-fixture.ts";
+import { addRemote, drivers, FakeGh, FAIL, hangOnce, PASS, PENDING, prDepsOf, until, verdict } from "./pr-fixture.ts";
 
 let env: Isolation;
 before(() => {
@@ -164,6 +166,38 @@ for (const [name, open] of backends) {
 			assert.ok(readDoc(ws).includes("review round 1: clean"));
 			assert.ok(!readDoc(ws).includes("review round 2"), "the same round");
 			assert.equal(gh.pushes().length, 1);
+		});
+
+		// #133: a checkpoint written before plan-first S9 carries no ledger. Only SQLite's records are rewritten here (one JSON column per task).
+		(name === "SQLite" ? it : it.skip)("resumed from a checkpoint without a ledger (written before plan-first S9): the verdict gets a ledger for the branch as it is now", async () => {
+			const marker = join(ws.root, "VERIFYING");
+			worker = makeWorker({ T1: commitFile("app.js"), VERIFY: [{ tool: "bash", input: { command: `touch ${marker} && sleep 30` } }, verdict()] });
+			const first = await startFirst();
+			await until(() => existsSync(marker) || undefined, "the verify conversation to run");
+			await kill();
+			// What an older runner left: the PR loop's checkpoint without `ledger`, and no ledger file.
+			const db = new DatabaseSync(join(store, "runner.sqlite"));
+			// The kind column holds the kind JSON-encoded.
+			const rows = db.prepare("SELECT id, record FROM tasks WHERE kind = ?").all(JSON.stringify(PR_TASK)) as Array<{ id: number; record: string }>;
+			// pi-durable's storage layout is not public: if it changes, these say so instead of failing somewhere later.
+			const layout = "pi-durable's SQLite layout changed (table tasks, JSON-encoded kind, record.state.checkpoint): update this test";
+			assert.equal(rows.length, 1, layout);
+			const record = JSON.parse(rows[0].record);
+			const checkpoint = record.state?.checkpoint;
+			assert.equal(checkpoint?.phase, "verdict", `${layout}: ${JSON.stringify(record.state).slice(0, 300)}`);
+			assert.ok(checkpoint.ledger, "the run had one");
+			delete checkpoint.ledger;
+			db.prepare("UPDATE tasks SET record = ? WHERE id = ?").run(JSON.stringify(record), rows[0].id);
+			db.close();
+			const path = ledgerPath(ws.repo, FEATURE_BRANCH);
+			rmSync(path, { force: true });
+
+			await finish(first);
+			const ledger = readFileSync(path, "utf8");
+			assert.match(ledger, /^Candidate: [0-9a-f]+\.\.[0-9a-f]+ \(feat\/[^,]+, T\d\)$/m);
+			assert.match(ledger, /^Verify: round 1: clean \(0 advisories\)$/m);
+			assert.match(ledger, /^Review: round 1: clean/m);
+			assert.deepEqual(worker.prompts.map((p) => p.ticketId), ["T1", "VERIFY", "REVIEW"], "verify was not run again");
 		});
 
 		it("killed while a fix ticket's done check runs: the fix is not attempted again, and its commit is pushed once", async () => {
