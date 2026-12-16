@@ -50,7 +50,7 @@ export const EVIDENCE_BLOCK =
 	"Blocked by brigadev guard: the evidence log is written only by the recorder, so a recorded test result cannot be forged. Read it if you need it; run the tests to add to it.";
 
 export const PLAN_APPROVAL_BLOCK =
-	"Blocked by brigadev guard: a plan's receipts and review history are written only by code. Only the user approves a plan, with /brigadev:ready (the Approved: line), only a brigadev-plan-review run records its Reviewed: line and its `plan review sha256:…` Log lines, and only the user reclassifies a finding, with /brigadev:reclassify. Leave those lines as they are: correct the plan and log your own lines, ask the user, or run the plan review. If your edit did not touch them, its oldText may not match the file: read the file again.";
+	"Blocked by brigadev guard: a plan's receipts are written only by code, and so is its review history. Only the user approves a plan, with /brigadev:ready (the Approved: line), only a brigadev-plan-review run records its Reviewed: line and its `plan review sha256:…` Log lines, and only the user reclassifies a finding, with /brigadev:reclassify. Leave those lines as they are: correct the plan and log your own lines, ask the user, or run the plan review. If your edit did not touch them, its oldText may not match the file: read the file again.";
 export const PLAN_DOCS_BASH_BLOCK =
 	"Blocked by brigadev guard: feature documents are changed with edit or write, not through bash (a plan's Approved: and Reviewed: lines are written only by code).";
 
