@@ -310,8 +310,8 @@ function fixTitle(origin: Origin, state: PrCarry): string {
 
 const fixedWhat = (origin: Origin): string => (origin === "ci" ? "CI" : origin === "verify" ? "verify blockers" : origin === "review" ? "review blockers" : "the final check");
 
-/** The r-th conversation (1-based) this task created with `role`, in creation order; undefined when there are fewer. */
-async function ownedWithRole(tx: Tx, taskId: TaskId, role: string, round: number): Promise<ConversationId | undefined> {
+/** The r-th conversation (1-based) this task created with `role`, in creation order; undefined when there are fewer. Exported for its test. */
+export async function ownedWithRole(tx: Tx, taskId: TaskId, role: string, round: number): Promise<ConversationId | undefined> {
 	let seen = 0;
 	let cursor: Parameters<Tx["scanConversations"]>[2];
 	// Every page: a loop with many stops and resumes owns many conversations, and a missed one would be created twice.

@@ -8,7 +8,7 @@ import { approvePlan } from "../../lib/plan-gate.ts";
 import { answerDecision, resumeLoop } from "../src/control.ts";
 import { MAX_LOCKED_FILES } from "../src/integrity.ts";
 import { parseTicketList } from "../../lib/ticket-list.ts";
-import { askUser, bash, commitFile, docText, fakeClock, git, isolateEnv, makeWorker, makeWorkspace, openFixtureRunner, readDoc, type FixtureRunner, type Isolation, type Step, type Workspace } from "./fixture.ts";
+import { askUser, bash, commitFile, docText, SPECS, fakeClock, git, isolateEnv, makeWorker, makeWorkspace, openFixtureRunner, readDoc, type FixtureRunner, type Isolation, type Step, type Workspace } from "./fixture.ts";
 import { addRemote, FakeGh, prDepsOf, until, verdict } from "./pr-fixture.ts";
 
 let env: Isolation;
@@ -165,6 +165,45 @@ describe("locked acceptance tests (S10)", () => {
 		runner = await openFixtureRunner(ws, worker);
 		await runner.settle(await runner.start(ws.docPath, { maxAttempts: 1 }));
 		assert.match(readDoc(ws).split("\n").find((line) => line.startsWith("- T1 "))!, new RegExp(`blocked needs you: .*more than ${MAX_LOCKED_FILES} files`));
+	});
+
+	// #133: an acceptance ticket whose run fails is reset to `pending` by a person; its rerun starts from a later commit, so what each run
+	// committed is added up: the failed run's files are locked too, and the lock limit counts the runs together.
+	const OTHER_FAILS = "- T3 [S2] inline: other deps: none done: `false` — pending";
+	/** Run 1 of T1 commits `first` and fails its done check (impl.txt exists, so `! test -f impl.txt` fails); T3 fails too, so the loop pauses. */
+	const failThenReset = async (first: Step[], second: Step[], later: Partial<Record<string, Step[]>> = {}) => {
+		writeFileSync(ws.docPath, approvePlan(docText([ACCEPT, OTHER_FAILS, IMPL], SPECS), "2026-12-01"));
+		const worker = makeWorker({ T1: (run) => (run === 1 ? [...first, bash("touch impl.txt")] : [bash("rm impl.txt"), ...second]), T3: [bash("true")], ...later });
+		runner = await openFixtureRunner(ws, worker);
+		const id = await runner.start(ws.docPath, { maxAttempts: 1 });
+		assert.deepEqual(await runner.settle(id), { status: "waiting", paused: "two consecutive tickets failed: T1, T3", decisions: [] });
+		assert.equal(statuses().T1, "blocked");
+		// The person resets T1 to pending (the runner wrote it blocked, so the line is theirs to change) and resumes.
+		writeFileSync(ws.docPath, readDoc(ws).replace(/^(- T1 .*?—) blocked .*$/m, "$1 pending"));
+		assert.equal(statuses().T1, "pending");
+		assert.deepEqual((await resumeLoop(runner, ws.docPath)).result, "delivered");
+		return { id, worker };
+	};
+
+	it("an acceptance ticket reset to pending after a failed run locks what the failed run committed too (#133)", async () => {
+		const { id } = await failThenReset(
+			[bash("echo a > a1.test.txt"), bash("git add a1.test.txt && git commit -q -m 'first tests'")],
+			[bash("echo b > a2.test.txt"), bash("git add a2.test.txt && git commit -q -m 'more tests'")],
+			{ T2: [bash("echo weakened > a1.test.txt"), ...commitFile("impl.txt")] },
+		);
+		const paused = (await runner!.settle(id)) as { paused?: string };
+		assert.ok(logLines().some((line) => /T1 done [0-9a-f]{7} reproduced .*; locked: a1\.test\.txt, a2\.test\.txt$/.test(line)), logLines().join("\n"));
+		assert.match(paused.paused ?? JSON.stringify(paused), /the worker changed locked acceptance test a1\.test\.txt/, "the failed run's file is locked");
+	});
+
+	it("the lock limit counts an acceptance ticket's runs together, not one run at a time (#133)", async () => {
+		const half = MAX_LOCKED_FILES / 2 + 1;
+		const gen = (dir: string) => [bash(`mkdir -p ${dir} && for i in $(seq 1 ${half}); do echo $i > ${dir}/f$i.txt; done`), bash(`git add ${dir} && git commit -q -m ${dir}`)];
+		const { id } = await failThenReset(gen("gen1"), gen("gen2"));
+		await runner!.settle(id);
+		// Each run is under the limit (the ticket task's own check passes); the two together are over it.
+		assert.match(readDoc(ws).split("\n").find((line) => line.startsWith("- T1 "))!, new RegExp(`blocked needs you: acceptance ticket changed ${2 * half} files in its runs, more than ${MAX_LOCKED_FILES}`));
+		assert.ok(!logLines().some((line) => /T1 done/.test(line)), "nothing locked");
 	});
 
 	it("a ticket that leaves the locked files alone passes, and the PR loop's FIX-n is bound by the same lock", async () => {

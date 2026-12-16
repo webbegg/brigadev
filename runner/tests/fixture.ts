@@ -11,7 +11,8 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, type FauxProviderHandle } from "@earendil-works/pi-ai/providers/faux";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import type { Report, Storage } from "@earendil-works/pi-durable";
-import { approvePlan, planFingerprint, REVIEWED_LINE, setHeaderLine } from "../../lib/plan-gate.ts";
+import { approvePlan, planFingerprint } from "../../lib/plan-gate.ts";
+import { recordPlanReview } from "../../lib/plan-review.ts";
 import { openRunner, type Runner } from "../src/runner.ts";
 import type { PrDeps } from "../src/pr.ts";
 import { defaultDeps, type TicketDeps } from "../src/tasks.ts";
@@ -161,9 +162,13 @@ export function docText(tickets: string[], specs: string[] = SPECS): string {
 	return ["# Feature", "Objective: fixture.", "", "## Specs", ...specs, "", "## Tasks", ...tickets, "", "## Log", "- L1 (2026-11-20): start", ""].join("\n");
 }
 
-/** `text` with a clean plan review of this version (plan-first-workflow S8), which the ready gate requires. */
+/**
+ * `text` with a clean plan review of this version (plan-first-workflow S8), which the ready gate requires. Earned the way a review run
+ * records one (#133): `recordPlanReview`, the code a finished `brigadev-plan-review` run calls, writes the receipt and its Log summary
+ * from a result with no findings. Only the reviewer agent is left out: the runner never runs it, `start` only checks its receipt.
+ */
 export function reviewedText(text: string): string {
-	return setHeaderLine(text, REVIEWED_LINE, `Reviewed: ${planFingerprint(text)} (2026-11-30) P0 0, P1 0, P2 0, P3 0`);
+	return recordPlanReview(text, "2026-11-30", planFingerprint(text), [], "fixture");
 }
 
 /** `docText` that passes the ready gate (reviewed) and carries a current approval (plan-first-workflow S4, S8): what `start` requires. Its specs default to S1 only. */
