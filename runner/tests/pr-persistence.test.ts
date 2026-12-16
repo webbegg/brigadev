@@ -179,10 +179,12 @@ for (const [name, open] of backends) {
 			const db = new DatabaseSync(join(store, "runner.sqlite"));
 			// The kind column holds the kind JSON-encoded.
 			const rows = db.prepare("SELECT id, record FROM tasks WHERE kind = ?").all(JSON.stringify(PR_TASK)) as Array<{ id: number; record: string }>;
-			assert.equal(rows.length, 1);
+			// pi-durable's storage layout is not public: if it changes, these say so instead of failing somewhere later.
+			const layout = "pi-durable's SQLite layout changed (table tasks, JSON-encoded kind, record.state.checkpoint): update this test";
+			assert.equal(rows.length, 1, layout);
 			const record = JSON.parse(rows[0].record);
 			const checkpoint = record.state?.checkpoint;
-			assert.equal(checkpoint?.phase, "verdict", JSON.stringify(record.state));
+			assert.equal(checkpoint?.phase, "verdict", `${layout}: ${JSON.stringify(record.state).slice(0, 300)}`);
 			assert.ok(checkpoint.ledger, "the run had one");
 			delete checkpoint.ledger;
 			db.prepare("UPDATE tasks SET record = ? WHERE id = ?").run(JSON.stringify(record), rows[0].id);
